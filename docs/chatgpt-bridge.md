@@ -4,6 +4,7 @@ HybridOS uses one existing Google Spreadsheet as a free interoperability layer. 
 
 ```text
 ChatGPT → AI_PLAN → HybridOS → Supabase
+                    HybridOS → AI_PLAN_STATUS → ChatGPT
 Supabase → AI_DATA / AI_HEALTH / AI_WEEKLY → ChatGPT
 ```
 
@@ -12,6 +13,7 @@ There is no OpenAI API, chatbot or LLM call inside HybridOS.
 ## Ownership
 
 - `AI_PLAN` is owned by ChatGPT/the planning workflow. It contains prescriptions only.
+- `AI_PLAN_STATUS` is owned by HybridOS. It is the import feedback for `AI_PLAN` and is rebuilt after every plan check.
 - Completed sessions, performed sets, health and measurements are owned by HybridOS/Supabase.
 - `AI_DATA`, `AI_HEALTH` and `AI_WEEKLY` are replaceable read projections generated from Supabase.
 - A planned row is never evidence that an activity was performed.
@@ -79,6 +81,29 @@ AI_PLAN import never silently creates an unknown exercise. The user must resolve
 - Re-importing identical `session_key` and `updated_at` values is a no-op.
 - Ten identical imports produce the same sessions and zero duplicates.
 
+## AI_PLAN_STATUS
+
+Read-only feedback written by HybridOS after every `AI_PLAN` check (on opening Today and on manual sync). The tab is created automatically if it does not exist. The whole table is replaced on each check, so it always describes the latest version of `AI_PLAN`.
+
+```text
+checked_at, session_key, date, session_name, sheet_rows, result,
+hybridos_status, source_updated_at, message
+```
+
+One row per `session_key`, plus one row per discarded `AI_PLAN` row. Problems are listed first. `sheet_rows` are the 1-based `AI_PLAN` row numbers, separated by commas.
+
+| `result` | Meaning | What the planner should do |
+| --- | --- | --- |
+| `rejected` | Row or session not imported: missing/invalid required fields, wrong headers or unsupported `session_type` | Fix the row as described in `message` and bump `updated_at` |
+| `needs_review` | Stored, but one or more exercises did not resolve to an existing `exercise_key` or unique name | Use an existing `exercise_key`/name, or ask the user to create or assign the exercise |
+| `update_pending` | The session is in progress; the change waits for the user to accept or reject it | Nothing; do not rewrite it again |
+| `imported` | Created or updated from this version | Nothing |
+| `unchanged` | `updated_at` is not newer than the imported version | Bump `updated_at` if the session was meant to change |
+| `locked` | Already completed; history is immutable | Use a new `session_key` for a new session |
+| `error` | HybridOS could not save it; retried on the next check | Nothing; report it if it persists |
+
+`hybridos_status` is the planned-session status in HybridOS (`planned`, `in_progress`, `completed`, `cancelled`, `skipped`) when known. It is planning state, never proof of training; performed results live only in `AI_DATA`. A failure to write this tab never undoes what was already saved in Supabase: it is recorded as a failed inbound sync and retried with the next check.
+
 ## AI_DATA
 
 Read-only projection of performed training:
@@ -127,13 +152,13 @@ Cancelled and skipped sessions are excluded from adherence denominators. Complet
 - AI_PLAN is checked on Today at most once every five minutes per browser session, and manually on request.
 - Results are exported after a completed training session, a saved health/measurement entry or an Apple Health import.
 - Manual and Apple Health records from the same date are merged in `AI_HEALTH`; a missing value never erases a value provided by the other source.
-- Exports use low-volume batch replacement of only the three `AI_*` projections.
+- Exports use low-volume batch replacement of only the three outbound `AI_*` projections; `AI_PLAN_STATUS` is replaced only by the plan check.
 - Google failure never rolls back Supabase. It creates a failed sync log and exposes a retry in Settings.
 - Google credentials are used server-side only.
 
 ## Errors
 
-- Invalid required plan fields: row reported in the inbound sync log.
+- Invalid required plan fields: row reported in `AI_PLAN_STATUS` and in the inbound sync log.
 - Unknown exercise: `needs_review`, without exercise creation.
 - Active-session change: `update_available`, never silently applied.
 - Google unavailable: Supabase remains operational; outbound sync stays pending/failed until retry.
@@ -153,4 +178,4 @@ Apply only after reviewing counts:
 npm run import:legacy -- --apply
 ```
 
-The script reads only `Fuerza`, `Running`, `Salud` and `Medidas`. It never reads or deletes `Dashboard`, `AI_PLAN`, `AI_DATA`, `AI_HEALTH`, `AI_WEEKLY` or legacy backup tabs. Stable external IDs and database unique constraints make repeated runs idempotent.
+The script reads only `Fuerza`, `Running`, `Salud` and `Medidas`. It never reads or deletes `Dashboard`, `AI_PLAN`, `AI_PLAN_STATUS`, `AI_DATA`, `AI_HEALTH`, `AI_WEEKLY` or legacy backup tabs. Stable external IDs and database unique constraints make repeated runs idempotent.

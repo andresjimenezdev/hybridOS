@@ -18,11 +18,12 @@ export function PlanSync() {
     try {
       const response = await fetch("/api/google/sync-plan", { method: "POST" });
       if (!response.ok && response.status !== 207) throw new Error("sync unavailable");
-      const result = await response.json() as { updated?: number; needsReview?: number; updatesAvailable?: number };
+      const result = await response.json() as { updated?: number; needsReview?: number; updatesAvailable?: number; rejected?: number };
       sessionStorage.setItem("hybridos:last-plan-check", String(Date.now()));
       if ((result.updated ?? 0) > 0) setMessage("Plan actualizado");
       else if (manual) setMessage("Plan al día");
       if ((result.needsReview ?? 0) > 0 || (result.updatesAvailable ?? 0) > 0) setMessage("Plan actualizado · revisión necesaria");
+      else if ((result.rejected ?? 0) > 0) setMessage("Filas del plan rechazadas · ver AI_PLAN_STATUS");
       router.refresh();
     } catch {
       if (manual) setMessage("No se pudo comprobar el plan");

@@ -79,7 +79,7 @@ Tras crear la cuenta inicial desde `/login`, se recomienda desactivar nuevos reg
 3. Crear pestañas y cabeceras exactas según [docs/chatgpt-bridge.md](docs/chatgpt-bridge.md).
 4. Configurar las variables en local y Vercel.
 
-`AI_PLAN` es prescripción entrante. `AI_DATA`, `AI_HEALTH` y `AI_WEEKLY` son proyecciones salientes reconstruibles. La app consulta el plan al abrir Hoy, con limitación por sesión, y permite reintento manual. No hay polling continuo.
+`AI_PLAN` es prescripción entrante. `AI_PLAN_STATUS` es la respuesta de HybridOS a cada importación: indica por `session_key` qué se importó, qué quedó en revisión y qué filas se rechazaron, para que el planificador externo pueda corregirse. `AI_DATA`, `AI_HEALTH` y `AI_WEEKLY` son proyecciones salientes reconstruibles. La app consulta el plan al abrir Hoy, con limitación por sesión, y permite reintento manual. No hay polling continuo.
 
 Los ejercicios se resuelven primero por `exercise_key` y después por nombre normalizado único. Lo desconocido/ambiguo queda `needs_review`; nunca se crea un duplicado silencioso. Un plan completado es inmutable. Un cambio durante una sesión activa requiere aceptar o rechazar y nunca modifica series ya completadas.
 

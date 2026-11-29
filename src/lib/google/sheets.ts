@@ -83,3 +83,16 @@ export async function replaceSheetTables(tables: Array<{ sheet: string; rows: Sh
     }),
   });
 }
+
+/** Creates any missing tabs so projections can be written to a fresh spreadsheet. */
+export async function ensureSheetTabs(titles: string[]) {
+  const response = await googleFetch(`?fields=${encodeURIComponent("sheets.properties.title")}`);
+  const payload = await response.json() as { sheets?: Array<{ properties?: { title?: string } }> };
+  const existing = new Set((payload.sheets ?? []).map((sheet) => sheet.properties?.title));
+  const missing = titles.filter((title) => !existing.has(title));
+  if (!missing.length) return;
+  await googleFetch(`:batchUpdate`, {
+    method: "POST",
+    body: JSON.stringify({ requests: missing.map((title) => ({ addSheet: { properties: { title } } })) }),
+  });
+}

@@ -1,5 +1,6 @@
 import { groupPlanRows, normalizeExternalKey, parsePlanRows, planUpdateDecision, resolveExerciseReference, type PlanRow } from "./contracts";
-import { readSheet } from "./sheets";
+import { buildPlanStatusRows, parseErrorStatus, sessionStatusBase, type PlanStatusEntry, type PlanStatusResult } from "./plan-status";
+import { ensureSheetTabs, readSheet, replaceSheetTables } from "./sheets";
 import { addDays, isoWeekStart } from "@/lib/date";
 import { createClient } from "@/lib/supabase/server";
 
@@ -117,10 +118,24 @@ async function reconcileLegacyResult(supabase: Supabase, userId: string, planned
   }
 }
 
-async function upsertImportedSession(supabase: Supabase, userId: string, rows: PlanRow[], exercises: Exercise[]) {
+export const PLAN_STATUS_SHEET = "AI_PLAN_STATUS";
+
+type SessionOutcome = {
+  state: "updated" | "unchanged" | "review" | "update_available" | "rejected";
+  result: PlanStatusResult;
+  hybridosStatus: string | null;
+  message: string;
+};
+
+async function upsertImportedSession(supabase: Supabase, userId: string, rows: PlanRow[], exercises: Exercise[]): Promise<SessionOutcome> {
   const head = rows[0]!;
   const kind = sessionTypeMap[head.sessionType];
-  if (!kind) return { state: "review" as const, message: `Tipo no soportado: ${head.sessionType}` };
+  if (!kind) {
+    return {
+      state: "rejected", result: "rejected", hybridosStatus: null,
+      message: `session_type no soportado: ${head.sessionType}. Valores válidos: ${Object.keys(sessionTypeMap).join(", ")}.`,
+    };
+  }
   const sourceUpdatedAt = newestUpdate(rows);
   const { data: existing, error: existingError } = await supabase.from("planned_sessions")
     .select("id,status,source_updated_at,import_status,workout_template_id,strength_sessions(status)")
@@ -133,14 +148,28 @@ async function upsertImportedSession(supabase: Supabase, userId: string, rows: P
     status: existing?.status ?? null, active, importStatus: existing?.import_status ?? null,
     existingUpdatedAt: existing?.source_updated_at ?? null, incomingUpdatedAt: sourceUpdatedAt,
   });
-  if (decision === "immutable" || decision === "unchanged") return { state: "unchanged" as const };
+  if (decision === "immutable") {
+    return {
+      state: "unchanged", result: "locked", hybridosStatus: existing?.status ?? "completed",
+      message: "Sesión ya completada en HybridOS; el histórico no se modifica. Para entrenar de nuevo, usa una session_key nueva.",
+    };
+  }
+  if (decision === "unchanged") {
+    return {
+      state: "unchanged", result: "unchanged", hybridosStatus: existing?.status ?? null,
+      message: "Sin cambios: updated_at no es posterior a la versión ya importada. Si modificas la sesión, actualiza updated_at.",
+    };
+  }
   if (decision === "conflict" && existing) {
     const { error } = await supabase.from("planned_sessions").update({
       import_status: "update_available", pending_plan_update: rows, source_updated_at: sourceUpdatedAt,
       review_message: "Hay una actualización disponible para este entrenamiento.",
     }).eq("id", existing.id).eq("user_id", userId);
     if (error) throw databaseError("Could not stage plan update", error);
-    return { state: "update_available" as const };
+    return {
+      state: "update_available", result: "update_pending", hybridosStatus: existing.status ?? "in_progress",
+      message: "Entrenamiento en curso: el cambio queda pendiente hasta que el usuario lo acepte o rechace en HybridOS.",
+    };
   }
 
   const requestedStatus = ["cancelled", "skipped"].includes(head.status) ? head.status : "planned";
@@ -153,7 +182,7 @@ async function upsertImportedSession(supabase: Supabase, userId: string, rows: P
     const candidates = exerciseRows.map((row) => ({ row, exercise: resolveExerciseReference(row, exercises) }));
     const unresolved = candidates.filter((item) => !item.exercise);
     if (unresolved.length) {
-      reviewMessage = `Revisar ejercicios: ${unresolved.map((item) => item.row.exerciseKey || item.row.exerciseName).join(", ")}`;
+      reviewMessage = `Revisar ejercicios: ${unresolved.map((item) => item.row.exerciseKey || item.row.exerciseName || `fila ${item.row.sheetRow ?? "?"}`).join(", ")}`;
     } else {
       resolved = candidates as Array<{ row: PlanRow; exercise: Exercise }>;
       for (const item of resolved) {
@@ -195,30 +224,59 @@ async function upsertImportedSession(supabase: Supabase, userId: string, rows: P
     await replaceStrengthPrescription(supabase, userId, plannedId, templateId, resolved);
   }
   if (requestedStatus === "planned") await reconcileLegacyResult(supabase, userId, plannedId, head, kind);
-  return { state: reviewMessage ? "review" as const : "updated" as const, message: reviewMessage ?? undefined };
+  if (reviewMessage) {
+    return {
+      state: "review", result: "needs_review", hybridosStatus: requestedStatus,
+      message: `${reviewMessage}. No coinciden con ningún exercise_key ni con un único nombre de la biblioteca; no se crean ejercicios automáticamente. Corrige exercise_key/exercise_name o pide al usuario que cree o asigne el ejercicio.`,
+    };
+  }
+  return { state: "updated", result: "imported", hybridosStatus: requestedStatus, message: "Importada correctamente." };
 }
 
-export async function syncPlanFromGoogle(supabase: Supabase, userId: string) {
+async function publishPlanStatus(entries: PlanStatusEntry[]) {
+  await ensureSheetTabs([PLAN_STATUS_SHEET]);
+  await replaceSheetTables([{ sheet: PLAN_STATUS_SHEET, rows: buildPlanStatusRows(entries, new Date().toISOString()) }]);
+}
+
+export async function syncPlanFromGoogle(supabase: Supabase, userId: string, publishStatus: typeof publishPlanStatus = publishPlanStatus) {
   const raw = await readSheet("'AI_PLAN'!A1:V500");
   const parsed = parsePlanRows(raw);
-  if (parsed.errors.length && parsed.rows.length === 0) return { updated: 0, unchanged: 0, needsReview: 0, updatesAvailable: 0, errors: parsed.errors };
-  const { error: bootstrapError } = await supabase.rpc("bootstrap_strength_defaults");
-  if (bootstrapError) throw databaseError("Could not prepare exercise library", bootstrapError);
-  const grouped = groupPlanRows(parsed.rows);
-  const { data: exerciseData, error } = await supabase.from("exercises").select("id,name,external_key").eq("user_id", userId);
-  if (error) throw databaseError("Could not load exercise library", error);
-  const exercises = (exerciseData ?? []) as Exercise[];
-  const summary = { updated: 0, unchanged: 0, needsReview: 0, updatesAvailable: 0, errors: [...parsed.errors] };
-  for (const rows of grouped.values()) {
-    try {
-      const result = await upsertImportedSession(supabase, userId, rows, exercises);
-      if (result.state === "updated") summary.updated += 1;
-      if (result.state === "unchanged") summary.unchanged += 1;
-      if (result.state === "review") summary.needsReview += 1;
-      if (result.state === "update_available") summary.updatesAvailable += 1;
-    } catch (syncError) {
-      summary.errors.push(syncError instanceof Error ? syncError.message : "Unknown plan import error.");
+  const statusEntries: PlanStatusEntry[] = parsed.rowErrors.map(parseErrorStatus);
+  const summary = { updated: 0, unchanged: 0, needsReview: 0, updatesAvailable: 0, rejected: parsed.rowErrors.length, errors: [...parsed.errors] };
+
+  if (!(parsed.errors.length && parsed.rows.length === 0)) {
+    const { error: bootstrapError } = await supabase.rpc("bootstrap_strength_defaults");
+    if (bootstrapError) throw databaseError("Could not prepare exercise library", bootstrapError);
+    const grouped = groupPlanRows(parsed.rows);
+    const { data: exerciseData, error } = await supabase.from("exercises").select("id,name,external_key").eq("user_id", userId);
+    if (error) throw databaseError("Could not load exercise library", error);
+    const exercises = (exerciseData ?? []) as Exercise[];
+    for (const rows of grouped.values()) {
+      const base = { ...sessionStatusBase(rows), sourceUpdatedAt: newestUpdate(rows) };
+      try {
+        const result = await upsertImportedSession(supabase, userId, rows, exercises);
+        if (result.state === "updated") summary.updated += 1;
+        if (result.state === "unchanged") summary.unchanged += 1;
+        if (result.state === "review") summary.needsReview += 1;
+        if (result.state === "update_available") summary.updatesAvailable += 1;
+        if (result.state === "rejected") summary.rejected += 1;
+        statusEntries.push({ ...base, result: result.result, hybridosStatus: result.hybridosStatus, message: result.message });
+      } catch (syncError) {
+        const message = syncError instanceof Error ? syncError.message : "Unknown plan import error.";
+        summary.errors.push(message);
+        statusEntries.push({
+          ...base, result: "error", hybridosStatus: null,
+          message: `No se pudo guardar en HybridOS (${message.slice(0, 200)}). Se reintentará en la próxima sincronización.`,
+        });
+      }
     }
+  }
+
+  // Google failure here must never undo what was already saved in Supabase.
+  try {
+    await publishStatus(statusEntries);
+  } catch (statusError) {
+    summary.errors.push(`No se pudo escribir ${PLAN_STATUS_SHEET}: ${statusError instanceof Error ? statusError.message : "error desconocido"}`);
   }
   return summary;
 }

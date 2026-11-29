@@ -32,6 +32,7 @@ No marcar una prueba como superada sin ejecutarla contra Supabase y Google reale
 - [ ] Cambio `completed`: histórico inmutable.
 - [ ] Error Google: Supabase persiste, `sync_log` falla y Ajustes reintenta.
 - [ ] Verificar cabeceras/contenido de tres pestañas salientes.
+- [ ] `AI_PLAN_STATUS`: se crea si falta; fila inválida → `rejected` con número de fila; ejercicio desconocido → `needs_review`; completada → `locked`.
 - [ ] Ejecutar migración legado dos veces y comparar conteos/IDs.
 
 ## Cardio, salud y progreso

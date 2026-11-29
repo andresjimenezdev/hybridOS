@@ -25,6 +25,11 @@ export const AI_WEEKLY_HEADERS = [
   "resting_hr_average", "vo2max_latest",
 ] as const;
 
+export const AI_PLAN_STATUS_HEADERS = [
+  "checked_at", "session_key", "date", "session_name", "sheet_rows", "result",
+  "hybridos_status", "source_updated_at", "message",
+] as const;
+
 export type CanonicalRange = { min: number | null; max: number | null };
 export type ExerciseTarget = { kind: "reps" | "duration" | "empty"; min: number | null; max: number | null };
 export type ExerciseReference = { id: string; name: string; external_key: string | null };
@@ -53,7 +58,11 @@ export type PlanRow = {
   notes: string;
   status: string;
   updatedAt: string | null;
+  /** 1-based spreadsheet row; optional because older staged updates were stored without it. */
+  sheetRow?: number;
 };
+
+export type PlanParseError = { sheetRow: number | null; sessionKey: string; message: string };
 
 function text(value: unknown) {
   return value === null || value === undefined ? "" : String(value).trim();
@@ -122,22 +131,36 @@ export function rowsToRecords(rows: unknown[][]) {
   );
 }
 
-export function parsePlanRows(rows: unknown[][]): { rows: PlanRow[]; errors: string[] } {
+function numberedRecords(rows: unknown[][]) {
+  const header = (rows[0] ?? []).map(text);
+  return rows.slice(1).map((row, index) => ({ row, sheetRow: index + 2 }))
+    .filter(({ row }) => row.some((cell) => text(cell)))
+    .map(({ row, sheetRow }) => ({ sheetRow, record: Object.fromEntries(header.map((key, index) => [key, row[index] ?? ""])) }));
+}
+
+export function parsePlanRows(rows: unknown[][]): { rows: PlanRow[]; errors: string[]; rowErrors: PlanParseError[] } {
   const receivedHeaders = (rows[0] ?? []).map(text);
   const headerMatches = AI_PLAN_HEADERS.length === receivedHeaders.length
     && AI_PLAN_HEADERS.every((header, index) => header === receivedHeaders[index]);
   if (!headerMatches) {
-    return { rows: [], errors: ["AI_PLAN no respeta las cabeceras canónicas o su orden."] };
+    const message = "AI_PLAN no respeta las cabeceras canónicas o su orden.";
+    return { rows: [], errors: [message], rowErrors: [{ sheetRow: 1, sessionKey: "", message: `${message} Esperado: ${AI_PLAN_HEADERS.join(", ")}.` }] };
   }
-  const records = rowsToRecords(rows);
+  const records = numberedRecords(rows);
   const errors: string[] = [];
-  const parsed = records.flatMap((record, index) => {
+  const rowErrors: PlanParseError[] = [];
+  const parsed = records.flatMap(({ record, sheetRow }) => {
     const date = text(record.date);
     const sessionKey = text(record.session_key);
     const sessionType = text(record.session_type).toLowerCase();
     const sessionName = text(record.session_name);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !sessionKey || !sessionType || !sessionName) {
-      errors.push(`Fila ${index + 2}: faltan date, session_key, session_type o session_name válidos.`);
+      const missing = [
+        !/^\d{4}-\d{2}-\d{2}$/.test(date) ? "date (YYYY-MM-DD)" : null,
+        !sessionKey ? "session_key" : null, !sessionType ? "session_type" : null, !sessionName ? "session_name" : null,
+      ].filter(Boolean).join(", ");
+      errors.push(`Fila ${sheetRow}: faltan date, session_key, session_type o session_name válidos.`);
+      rowErrors.push({ sheetRow, sessionKey, message: `Fila descartada. Campo inválido o vacío: ${missing}.` });
       return [];
     }
     const updated = text(record.updated_at);
@@ -156,9 +179,10 @@ export function parsePlanRows(rows: unknown[][]): { rows: PlanRow[]; errors: str
       rpeTarget: parseCanonicalRange(record.rpe_target), talkTestTarget: text(record.talk_test_target),
       notes: text(record.notes), status: text(record.status).toLowerCase() || "planned",
       updatedAt: updated && !Number.isNaN(Date.parse(updated)) ? new Date(updated).toISOString() : null,
+      sheetRow,
     } satisfies PlanRow];
   });
-  return { rows: parsed, errors };
+  return { rows: parsed, errors, rowErrors };
 }
 
 export function groupPlanRows(rows: PlanRow[]) {
