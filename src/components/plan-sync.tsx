@@ -25,7 +25,8 @@ export function PlanSync() {
       else if (manual) setMessage("Plan al día");
       if ((result.needsReview ?? 0) > 0 || (result.updatesAvailable ?? 0) > 0) setMessage("Plan actualizado · revisión necesaria");
       else if ((result.rejected ?? 0) > 0) setMessage("Filas del plan rechazadas · ver AI_PLAN_STATUS");
-      router.refresh();
+      // Rendering everything again is only worth it when something changed.
+      if (manual || [result.updated, result.needsReview, result.updatesAvailable].some((count) => (count ?? 0) > 0)) router.refresh();
     } catch {
       if (manual) setMessage("No se pudo comprobar el plan");
     } finally {
@@ -41,6 +42,17 @@ export function PlanSync() {
       return () => cancelAnimationFrame(frame);
     }
   }, [sync]);
+
+  // An installed app stays open for days: catch up when it comes back.
+  useEffect(() => {
+    let hiddenAt = Date.now();
+    const onChange = () => {
+      if (document.visibilityState === "hidden") hiddenAt = Date.now();
+      else if (Date.now() - hiddenAt > CHECK_INTERVAL_MS) { router.refresh(); void sync(); }
+    };
+    document.addEventListener("visibilitychange", onChange);
+    return () => document.removeEventListener("visibilitychange", onChange);
+  }, [router, sync]);
 
   return (
     <>

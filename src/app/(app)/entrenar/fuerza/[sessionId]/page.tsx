@@ -5,20 +5,27 @@ import { dateInTimeZone } from "@/lib/date";
 import { progression } from "@/lib/training";
 import { acceptPlanUpdate, rejectPlanUpdate } from "./plan-update-actions";
 
-type CurrentLog = { id: string; exercise_id: string; position: number; target_sets: number | null; target_reps_min: number | null; target_reps_max: number | null; target_duration_min_seconds: number | null; target_duration_max_seconds: number | null; target_rir: number | null; target_rir_min: number | null; target_rir_max: number | null; rest_seconds: number | null; feeling: number | null; has_pain: boolean; notes: string | null; completed: boolean; exercises: { name: string; muscle_group: string; equipment: string } | null; strength_sets: WorkoutSet[] };
+type CurrentLog = { id: string; exercise_id: string; position: number; target_sets: number | null; target_reps_min: number | null; target_reps_max: number | null; target_duration_min_seconds: number | null; target_duration_max_seconds: number | null; target_rir: number | null; target_rir_min: number | null; target_rir_max: number | null; rest_seconds: number | null; feeling: number | null; has_pain: boolean; notes: string | null; completed: boolean; exercises: { name: string; muscle_group: string; equipment: string; history: Array<Omit<HistoricLog, "exercise_id">> } | null; strength_sets: WorkoutSet[] };
 type HistoricLog = { exercise_id: string; created_at: string; strength_sets: Array<{ weight_kg: number | null; reps: number | null; duration_seconds: number | null; set_number: number; completed: boolean }>; strength_sessions: { started_at: string } | null };
 
 export default async function StrengthSessionPage({ params }: { params: Promise<{ sessionId: string }> }) {
   const { sessionId } = await params;
   const supabase = await createClient();
-  const { data: session } = await supabase.from("strength_sessions").select("id,name,status,planned_sessions(import_status,review_message)").eq("id", sessionId).maybeSingle();
+  const previousSets = "history:strength_exercise_logs(created_at,strength_sets(weight_kg,reps,duration_seconds,set_number,completed),strength_sessions!inner(started_at))";
+  const [{ data: session }, { data: logsData, error }] = await Promise.all([
+    supabase.from("strength_sessions").select("id,name,status,planned_sessions(import_status,review_message)").eq("id", sessionId).maybeSingle(),
+    // Only the latest results of each exercise travel, not the whole history.
+    supabase.from("strength_exercise_logs").select(`id,exercise_id,position,target_sets,target_reps_min,target_reps_max,target_duration_min_seconds,target_duration_max_seconds,target_rir,target_rir_min,target_rir_max,rest_seconds,feeling,has_pain,notes,completed,exercises(name,muscle_group,equipment,${previousSets}),strength_sets(id,set_number,weight_kg,reps,duration_seconds,rir,completed)`)
+      .eq("strength_session_id", sessionId).order("position")
+      .eq("exercises.history.strength_sessions.status", "completed")
+      .order("strength_sessions(started_at)", { referencedTable: "exercises.history", ascending: false })
+      .limit(6, { referencedTable: "exercises.history" }),
+  ]);
   if (!session) notFound();
   if (session.status !== "in_progress") redirect("/progreso/fuerza");
-  const { data: logsData } = await supabase.from("strength_exercise_logs").select("id,exercise_id,position,target_sets,target_reps_min,target_reps_max,target_duration_min_seconds,target_duration_max_seconds,target_rir,target_rir_min,target_rir_max,rest_seconds,feeling,has_pain,notes,completed,exercises(name,muscle_group,equipment),strength_sets(id,set_number,weight_kg,reps,duration_seconds,rir,completed)").eq("strength_session_id", sessionId).order("position");
+  if (error) throw new Error("No se pudo cargar el entrenamiento.");
   const logs = (logsData ?? []) as unknown as CurrentLog[];
-  const exerciseIds = logs.map((log) => log.exercise_id);
-  const { data: historyData } = exerciseIds.length ? await supabase.from("strength_exercise_logs").select("exercise_id,created_at,strength_sets(weight_kg,reps,duration_seconds,set_number,completed),strength_sessions!inner(started_at)").in("exercise_id", exerciseIds).neq("strength_session_id", sessionId).eq("strength_sessions.status", "completed").order("created_at", { ascending: false }) : { data: [] };
-  const history = (historyData ?? []) as unknown as HistoricLog[];
+  const history = logs.flatMap((log) => (log.exercises?.history ?? []).map((item) => ({ ...item, exercise_id: log.exercise_id })));
   const today = dateInTimeZone(new Date());
   const latest = new Map<string, HistoricLog & { date: string }>();
   for (const log of history) {
