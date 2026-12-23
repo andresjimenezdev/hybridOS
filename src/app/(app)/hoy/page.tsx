@@ -73,10 +73,10 @@ function CardioDetails({ session }: { session: WeekPlan }) {
 function SessionAction({ session, hasActive }: { session: WeekPlan; hasActive: boolean }) {
   if (session.status !== "planned" || session.kind === "mobility" || session.kind === "rest") return null;
   if (session.kind !== "strength") return <Link className="primary-button" href={`/entrenar/cardio?planned=${session.id}`}>Registrar sesión</Link>;
-  if (hasActive || !session.workout_template_id || !exercisesOf(session).length) return null;
+  if (hasActive || !exercisesOf(session).length) return null;
   return (
     <form action={startStrengthSession}>
-      <input name="template_id" type="hidden" value={session.workout_template_id} /><input name="planned_id" type="hidden" value={session.id} />
+      <input name="template_id" type="hidden" value={session.workout_template_id ?? ""} /><input name="planned_id" type="hidden" value={session.id} />
       <SubmitButton className="primary-button" pendingLabel="Preparando…"><svg aria-hidden="true" height="16" viewBox="0 0 14 16" width="14"><path d="M1 1.5v13L13 8Z" fill="currentColor" stroke="currentColor" strokeLinejoin="round" strokeWidth="2" /></svg>Empezar entreno</SubmitButton>
     </form>
   );

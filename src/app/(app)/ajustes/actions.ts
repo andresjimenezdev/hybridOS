@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { runOutboundSync } from "@/lib/google/export-bridge";
 import { legacyExerciseAliases, parseLegacyStrengthRows } from "@/lib/google/legacy-strength";
 import { normalizeExternalKey } from "@/lib/google/contracts";
+import { ownsSheet } from "@/lib/google/owner";
 import { readSheet } from "@/lib/google/sheets";
 import { createClient } from "@/lib/supabase/server";
 import { addDays } from "@/lib/date";
@@ -13,6 +14,7 @@ export async function retryGoogleSync() {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect("/login");
+  if (!ownsSheet(user.id)) return;
   const result = await runOutboundSync(supabase, user.id, "manual_retry", null);
   if (result.ok) {
     await supabase.from("sync_log").update({
@@ -27,6 +29,7 @@ export async function reconcileLegacyStrength() {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect("/login");
+  if (!ownsSheet(user.id)) throw new Error("La hoja de Google no está vinculada a esta cuenta.");
   const rows = await readSheet("'Fuerza'!A1:N500");
   const sessions = parseLegacyStrengthRows(rows);
   const { data: exerciseData, error: exerciseError } = await supabase.from("exercises").select("id,name,external_key").eq("user_id", user.id);
@@ -127,4 +130,46 @@ export async function reconcileLegacyStrength() {
   revalidatePath("/progreso", "layout");
   revalidatePath("/planificacion");
   redirect(`/ajustes?reconciled=${sessions.length}`);
+}
+
+async function account() {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) redirect("/login");
+  return { supabase, user };
+}
+
+export async function createInvite(formData: FormData) {
+  const { supabase, user } = await account();
+  const name = String(formData.get("name") ?? "").trim().slice(0, 60);
+  if (!name) throw new Error("Escribe tu nombre.");
+  const { error } = await supabase.rpc("create_plan_invite", { display_name: name });
+  if (error) {
+    console.error("[invite/create] RPC failed", { userId: user.id, code: error.code, message: error.message });
+    throw new Error("No se pudo crear la invitación.");
+  }
+  revalidatePath("/ajustes");
+}
+
+export async function cancelInvite() {
+  const { supabase, user } = await account();
+  const { error } = await supabase.from("plan_invites").delete().eq("leader_id", user.id);
+  if (error) throw new Error("No se pudo anular la invitación.");
+  revalidatePath("/ajustes");
+}
+
+/** Either side can end it. Sessions already copied stay with the follower. */
+export async function endFollow(followerId: string) {
+  const { supabase } = await account();
+  const { error } = await supabase.from("plan_follows").delete().eq("follower_id", followerId);
+  if (error) throw new Error("No se pudo dejar de compartir la rutina.");
+  revalidatePath("/ajustes");
+}
+
+export async function setFollowCardio(include: boolean) {
+  const { supabase, user } = await account();
+  const { error } = await supabase.from("plan_follows").update({ include_cardio: include }).eq("follower_id", user.id);
+  if (error) throw new Error("No se pudo guardar el cambio.");
+  if (include) await supabase.rpc("sync_followed_plan");
+  revalidatePath("/", "layout");
 }

@@ -125,7 +125,7 @@ export async function planTemplateToday(formData: FormData) {
 
 export async function startStrengthSession(formData: FormData) {
   const { supabase } = await authenticatedClient();
-  const templateId = text(formData, "template_id", 36);
+  const templateId = text(formData, "template_id", 36) || null;
   const plannedId = text(formData, "planned_id", 36) || null;
   const { data, error } = await supabase.rpc("start_strength_session", { template_id: templateId, planned_id: plannedId });
   if (error || !data) throw new Error("No se pudo iniciar el entrenamiento.");

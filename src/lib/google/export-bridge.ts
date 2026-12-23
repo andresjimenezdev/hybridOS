@@ -1,3 +1,4 @@
+import { ownsSheet } from "./owner";
 import { AI_DATA_HEADERS, AI_HEALTH_HEADERS, AI_WEEKLY_HEADERS, stableResultId } from "./contracts";
 import { mergeDailySnapshots, nonBlockingSync, sheetValue, weeklyAdherence } from "./bridge-metrics";
 import { replaceSheetTables, type SheetValue } from "./sheets";
@@ -123,6 +124,7 @@ export async function runOutboundSync(
   entityId: string | null,
   exporter: typeof exportBridgeTables = exportBridgeTables,
 ) {
+  if (!ownsSheet(userId)) return { ok: true as const, result: null };
   const { data: log } = await supabase.from("sync_log").insert({
     user_id: userId, direction: "outbound", entity_type: entityType, entity_id: entityId,
     status: "pending", attempted_at: new Date().toISOString(), attempts: 1,

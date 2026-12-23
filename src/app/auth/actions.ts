@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { invitePath } from "@/lib/invite";
 import { createClient } from "@/lib/supabase/server";
 
 export type AuthState = { error?: string };
@@ -19,7 +20,7 @@ export async function signIn(_state: AuthState, formData: FormData): Promise<Aut
   const { error } = await supabase.auth.signInWithPassword(values);
   if (error) return { error: "No se ha podido iniciar sesión. Revisa tus credenciales." };
   await supabase.rpc("bootstrap_strength_defaults");
-  redirect("/hoy");
+  redirect(invitePath(formData.get("invite")) ?? "/hoy");
 }
 
 export async function signUp(_state: AuthState, formData: FormData): Promise<AuthState> {
@@ -28,9 +29,9 @@ export async function signUp(_state: AuthState, formData: FormData): Promise<Aut
   const supabase = await createClient();
   const { data, error } = await supabase.auth.signUp(values);
   if (error) return { error: "No se ha podido crear la cuenta." };
-  if (!data.session) return { error: "Cuenta creada. Confirma el email antes de entrar." };
+  if (!data.session) return { error: "Cuenta creada. Confirma el email" + (invitePath(formData.get("invite")) ? " y vuelve a abrir el enlace de invitación." : " antes de entrar.") };
   await supabase.rpc("bootstrap_strength_defaults");
-  redirect("/hoy");
+  redirect(invitePath(formData.get("invite")) ?? "/hoy");
 }
 
 export async function signOut() {

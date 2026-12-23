@@ -52,7 +52,7 @@ Abrir `http://localhost:3000`.
 | `SUPABASE_URL` | servidor | fallback automático de la integración Vercel/Supabase |
 | `SUPABASE_PUBLISHABLE_KEY` | servidor | fallback automático de la integración Vercel/Supabase |
 | `SUPABASE_SERVICE_ROLE_KEY` | servidor/script | solo migración legado; nunca frontend |
-| `HYBRIDOS_USER_ID` | servidor/script | propietario de la migración legado |
+| `HYBRIDOS_USER_ID` | servidor/script | UUID del propietario de la hoja de Google y de Apple Health. Sin ella, Google Sheets queda en pausa |
 | `GOOGLE_SERVICE_ACCOUNT_EMAIL` | servidor | cuenta de servicio de Sheets |
 | `GOOGLE_PRIVATE_KEY` | servidor | clave privada de Google, saltos como `\\n` |
 | `GOOGLE_SHEETS_SPREADSHEET_ID` | servidor | `1XGrFyCW-fS5-rRiBMsjtWR8f4peHz_gu05Z4Qx3URH8` |
@@ -70,7 +70,15 @@ Las migraciones de `supabase/migrations` incluyen integridad referencial, índic
 
 Tablas principales: `profiles`, `exercises`, `workout_templates`, `workout_template_exercises`, `weekly_plans`, `planned_sessions`, `strength_sessions`, `strength_exercise_logs`, `strength_sets`, `cardio_sessions`, `mobility_routines`, `mobility_sessions`, `health_metrics`, `body_measurements`, `goals` y `sync_log`.
 
-Tras crear la cuenta inicial desde `/login`, se recomienda desactivar nuevos registros en Supabase Auth.
+Los registros en Supabase Auth solo hacen falta mientras alguien crea su cuenta; después se recomienda desactivarlos.
+
+## Compartir la rutina
+
+Desde Ajustes se crea un enlace de un solo uso (caduca a los 7 días). Quien lo acepta sigue la rutina: al abrir Hoy, `sync_followed_plan()` copia en su plan las sesiones de esta semana y la siguiente.
+
+- Se copian ejercicios, series, repeticiones, RIR, descansos, duración, distancia y RPE. No se copian notas, ritmos, frecuencia cardiaca, pesos ni resultados. RLS sigue aislando a cada persona.
+- Los cambios del plan original llegan a las copias pendientes, salvo la fecha o el nombre que la otra persona haya cambiado. Una copia empezada, terminada o cancelada no se toca, y cancelar la original no cancela la copia.
+- Solo la cuenta de `HYBRIDOS_USER_ID` lee y escribe la hoja de Google.
 
 ## Google Sheets Bridge
 
