@@ -33,3 +33,21 @@ export function round(value: number, decimals = 1) {
   const multiplier = 10 ** decimals;
   return Math.round(value * multiplier) / multiplier;
 }
+
+/** One value per day, oldest first. A value typed by hand wins over an imported one. */
+export function dailyValues(entries: Array<{ date: string; source: string; value: number | null }>) {
+  const values = new Map<string, number>();
+  for (const entry of entries.toSorted((a, b) => a.date.localeCompare(b.date) || Number(a.source === "manual") - Number(b.source === "manual"))) {
+    if (entry.value !== null) values.set(entry.date, entry.value);
+  }
+  return [...values].map(([date, value]) => ({ date, value }));
+}
+
+/** Adds the weeks without records as zero, so a break is visible in a chart. */
+export function fillWeeks(entries: Array<{ date: string; value: number }>, until: string) {
+  if (!entries.length) return [];
+  const values = new Map(entries.map((entry) => [entry.date, entry.value]));
+  const weeks: Array<{ date: string; value: number }> = [];
+  for (let week = entries[0].date; week <= until; week = addDays(week, 7)) weeks.push({ date: week, value: values.get(week) ?? 0 });
+  return weeks;
+}

@@ -1,16 +1,18 @@
 @import "tailwindcss";
 
 :root {
-  --background: #f5f1ed;
-  --foreground: #171511;
-  --surface: #fffefa;
-  --muted: #77716b;
-  --line: rgba(36, 28, 20, 0.075);
-  --accent: #ff7418;
-  --accent-foreground: #ffffff;
-  --success: #377a4a;
-  --warning: #a46116;
-  --danger: #b33d35;
+  color-scheme: dark;
+  --background: #1a1a1a;
+  --foreground: #ffffff;
+  --surface: #2e2e2e;
+  --raised: #444444;
+  --muted: #adadad;
+  --line: #3d3d3d;
+  --accent: #ffffff;
+  --accent-foreground: #000000;
+  --success: #5fcb8c;
+  --warning: #f0b35a;
+  --danger: #ff8a80;
 }
 
 * {
@@ -18,6 +20,8 @@
 }
 
 html {
+  /* Next scrolls to the new page's content; keep it clear of the sticky header. */
+  scroll-padding-top: calc(env(safe-area-inset-top) + 8rem);
   background: var(--background);
   touch-action: manipulation;
 }
@@ -25,7 +29,8 @@ html {
 body {
   min-height: 100dvh;
   margin: 0;
-  background: radial-gradient(circle at 50% -8%, #fffdf9 0, transparent 38%), var(--background);
+  background: var(--background);
+  overflow-x: clip;
   color: var(--foreground);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", Inter, Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -49,7 +54,7 @@ select {
 }
 
 ::selection {
-  background: #d9e6d5;
+  background: #5a5a5a;
 }
 
 a, button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
@@ -68,7 +73,6 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   100% { opacity: 1; transform: scale(1); }
 }
 
-.completed-set-row { box-shadow: inset 3px 0 0 var(--success); }
 .completed-set-check { animation: set-confirmed 420ms cubic-bezier(0.2, 0.9, 0.25, 1.25); }
 .completion-overlay {
   position: fixed;
@@ -78,7 +82,7 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   place-content: center;
   justify-items: center;
   padding: 2rem;
-  background: #11110f;
+  background: #000;
   color: white;
   text-align: center;
   animation: completion-arrive 380ms ease-out both;
@@ -90,8 +94,9 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   place-items: center;
   border-radius: 999px;
   background: var(--success);
+  color: #1a1a1a;
   font-size: 3rem;
-  box-shadow: 0 0 0 1rem rgba(55, 122, 74, 0.14), 0 0 0 2rem rgba(55, 122, 74, 0.07);
+  box-shadow: 0 0 0 1rem rgba(95, 203, 140, 0.16), 0 0 0 2rem rgba(95, 203, 140, 0.08);
   animation: set-confirmed 720ms 180ms cubic-bezier(0.2, 0.9, 0.25, 1.2) both;
 }
 
@@ -101,82 +106,123 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
   .completion-mark { animation-duration: 1ms; animation-delay: 0ms; }
 }
 
-@utility card {
-  border: 1px solid var(--line);
-  border-radius: 1.75rem;
-  background: var(--surface);
-  box-shadow: 0 18px 50px rgba(64, 42, 24, 0.055);
+/* Black header whose lower corners round off the page scrolling beneath it. */
+@utility topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: #000;
+  padding: calc(env(safe-area-inset-top) + 0.75rem) 1.5rem 0.875rem;
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 100% 0 auto;
+    height: 2.25rem;
+    pointer-events: none;
+    background:
+      radial-gradient(circle at 100% 100%, transparent 2.2rem, #000 2.25rem) left / 2.25rem 2.25rem no-repeat,
+      radial-gradient(circle at 0 100%, transparent 2.2rem, #000 2.25rem) right / 2.25rem 2.25rem no-repeat;
+  }
 }
 
-@utility hero-card {
-  border-radius: 2rem;
-  background:
-    radial-gradient(circle at 88% 16%, rgba(255, 255, 255, 0.38), transparent 22%),
-    linear-gradient(145deg, #ff8a2b 0%, #ff6812 62%, #f14e0b 100%);
-  color: white;
-  box-shadow: 0 22px 55px rgba(231, 91, 15, 0.24);
+@utility full-bleed {
+  margin-inline: calc(50% - 50vw);
+}
+
+/* Keeps the main action within thumb reach; pages using it add room at the end. */
+@utility bottom-action {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 30;
+  display: flex;
+  justify-content: center;
+  padding: 2.75rem 1.5rem calc(env(safe-area-inset-bottom) + 1.25rem);
+  background: linear-gradient(to bottom, transparent, var(--background) 45%);
+  pointer-events: none;
+  & > * { pointer-events: auto; }
+}
+
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar { display: none; }
+}
+
+@utility page-title {
+  font-size: 1.5625rem;
+  line-height: 1.2;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+@utility icon-button {
+  display: grid;
+  width: 2.75rem;
+  height: 2.75rem;
+  flex: none;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--surface);
+  color: #c4c4c4;
+}
+
+@utility row-pill {
+  display: flex;
+  min-height: 3.375rem;
+  align-items: center;
+  gap: 0.625rem;
+  border: 1px solid var(--line);
+  border-radius: 1.6875rem;
+  padding: 0.5rem 1.125rem;
+}
+
+@utility card {
+  border-radius: 1.5rem;
+  background: var(--surface);
 }
 
 @utility primary-button {
   display: inline-flex;
-  min-height: 3.25rem;
+  min-height: 3.5rem;
   align-items: center;
   justify-content: center;
-  border-radius: 999px;
-  border: 0;
+  gap: 0.75rem;
+  border-radius: 1.125rem;
   background: var(--accent);
-  padding-inline: 1.5rem;
+  padding-inline: 1.75rem;
   color: var(--accent-foreground);
-  font-size: 0.875rem;
-  font-weight: 650;
-  box-shadow: 0 10px 25px rgba(255, 103, 18, 0.22);
-  transition: transform 150ms ease, opacity 150ms ease, box-shadow 150ms ease;
+  font-size: 1.0625rem;
+  font-weight: 500;
+  transition: transform 150ms ease, opacity 150ms ease;
 }
 
 .primary-button:active { transform: scale(0.98); }
 
 @utility secondary-button {
   display: inline-flex;
-  min-height: 3rem;
+  min-height: 3.25rem;
   align-items: center;
   justify-content: center;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--surface);
+  border: 1px solid transparent;
+  border-radius: 1.125rem;
+  background: var(--raised);
   padding-inline: 1.25rem;
   color: var(--foreground);
-  font-size: 0.875rem;
-  font-weight: 600;
+  font-size: 1rem;
 }
 
 @utility field {
   min-height: 3.25rem;
   width: 100%;
-  border: 1px solid var(--line);
+  border: 1px solid #5a5a5a;
   border-radius: 1rem;
-  background: var(--surface);
+  background: var(--background);
   padding: 0.8rem 1rem;
   color: var(--foreground);
   outline: none;
+  &:focus { border-color: var(--foreground); }
 }
 
 @utility eyebrow {
-  font-size: 0.6875rem;
-  font-weight: 700;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
+  font-size: 0.9375rem;
   color: var(--muted);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #10110f;
-    --foreground: #f3f3ef;
-    --surface: rgba(28, 29, 26, 0.82);
-    --muted: #a4a69d;
-    --line: rgba(255, 255, 255, 0.1);
-    --accent: #ff7a1a;
-    --accent-foreground: #ffffff;
-  }
-  body { background: radial-gradient(circle at 50% -10%, rgba(65, 68, 58, 0.3), transparent 42%), var(--background); }
 }

@@ -2,6 +2,9 @@ import Link from "next/link";
 import { createCardioSession } from "./actions";
 import { cardioKindLabels, cardioKinds, formatDuration, formatPace, runningTypeLabels, runningTypes, type CardioKind, type RunningType } from "@/lib/cardio";
 import { dateInTimeZone } from "@/lib/date";
+import { Icon } from "@/components/icon";
+import { SectionHeading } from "@/components/section-heading";
+import { SubmitButton } from "@/components/submit-button";
 import { createClient } from "@/lib/supabase/server";
 
 type CardioSession = { id: string; kind: CardioKind; workout_type: RunningType | null; performed_at: string; duration_seconds: number; distance_km: number | null; average_pace_seconds: number | null; average_heart_rate: number | null; rpe: number | null };
@@ -20,9 +23,9 @@ export default async function CardioPage({ searchParams }: { searchParams: Promi
   const defaultKind = planned?.kind && cardioKinds.includes(planned.kind) ? planned.kind : "running";
   return (
     <main>
-      <div className="mb-7 flex items-end justify-between"><div><p className="eyebrow mb-2">Entrenar</p><h1 className="text-4xl font-semibold tracking-[-0.045em]">Cardio</h1></div><Link className="text-sm" href="/planificacion">Planificar</Link></div>
+      <SectionHeading action={<Link aria-label="Volver a Hoy" className="icon-button" href="/hoy"><Icon name="close" size={20} /></Link>} eyebrow="Registrar sesión" title="Cardio" />
       {query.guardado ? <p className="mb-5 rounded-2xl bg-[color:var(--success)]/10 px-4 py-3 text-sm text-[var(--success)]">Sesión guardada.</p> : null}
-      {planned ? <section className="card mb-5 p-5"><p className="eyebrow">Planificado</p><h2 className="mt-2 text-xl font-semibold">{planned.title}</h2><div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-[var(--muted)]">{planned.target_duration_minutes ? <span>{planned.target_duration_minutes} min</span> : null}{planned.target_distance_km ? <span>{planned.target_distance_km} km</span> : null}{planned.target_pace_min_seconds ? <span>{formatPace(planned.target_pace_min_seconds)}–{formatPace(planned.target_pace_max_seconds)}</span> : null}{planned.target_rpe_min !== null ? <span>RPE {planned.target_rpe_min}–{planned.target_rpe_max}</span> : null}{planned.target_talk_test ? <span>{planned.target_talk_test}</span> : null}</div>{planned.notes ? <p className="mt-3 text-sm">{planned.notes}</p> : null}</section> : null}
+      {planned ? <section className="card mb-5 p-5"><p className="eyebrow">Planificado</p><h2 className="mt-2 text-xl font-medium">{planned.title}</h2><div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-[var(--muted)]">{planned.target_duration_minutes ? <span>{planned.target_duration_minutes} min</span> : null}{planned.target_distance_km ? <span>{planned.target_distance_km} km</span> : null}{planned.target_pace_min_seconds ? <span>{formatPace(planned.target_pace_min_seconds)}–{formatPace(planned.target_pace_max_seconds)}</span> : null}{planned.target_rpe_min !== null ? <span>RPE {planned.target_rpe_min}–{planned.target_rpe_max}</span> : null}{planned.target_talk_test ? <span>{planned.target_talk_test}</span> : null}</div>{planned.notes ? <p className="mt-3 text-sm">{planned.notes}</p> : null}</section> : null}
 
       <form action={createCardioSession} className="card grid gap-4 p-5 sm:grid-cols-2">
         {planned ? <input name="planned_id" type="hidden" value={planned.id} /> : null}
@@ -38,11 +41,11 @@ export default async function CardioPage({ searchParams }: { searchParams: Promi
         <label className="text-sm font-medium">Sensaciones 1–10<input className="field mt-2" name="feeling" min="1" max="10" type="number" /></label>
         <label className="text-sm font-medium sm:col-span-2">Enlace Strava opcional<input className="field mt-2" name="strava_url" type="url" placeholder="https://www.strava.com/activities/…" /></label>
         <label className="text-sm font-medium sm:col-span-2">Notas<textarea className="field mt-2 min-h-24" name="notes" /></label>
-        <button className="primary-button sm:col-span-2" type="submit">Guardar sesión</button>
+        <SubmitButton className="primary-button sm:col-span-2" pendingLabel="Guardando…">Guardar sesión</SubmitButton>
       </form>
-      <p className="mx-2 mt-3 text-xs leading-5 text-[var(--muted)]">Registra aquí sesiones deportivas intencionales. La actividad cotidiana no se contabiliza automáticamente como cardio.</p>
+      <p className="mx-2 mt-3 text-sm leading-5 text-[var(--muted)]">Registra aquí sesiones deportivas intencionales. La actividad cotidiana no se contabiliza automáticamente como cardio.</p>
 
-      <section className="mt-10"><p className="eyebrow mb-4">Histórico reciente</p>{history.length ? <div className="space-y-3">{history.map((session) => <article className="card flex items-center justify-between gap-4 p-5" key={session.id}><div><p className="font-semibold">{cardioKindLabels[session.kind]}{session.workout_type ? ` · ${runningTypeLabels[session.workout_type]}` : ""}</p><p className="mt-1 text-xs text-[var(--muted)]">{new Intl.DateTimeFormat("es-ES", { day: "numeric", month: "short", year: "numeric" }).format(new Date(session.performed_at))} · {formatDuration(session.duration_seconds)}</p></div><div className="text-right"><p className="font-semibold">{session.distance_km ? `${session.distance_km} km` : formatDuration(session.duration_seconds)}</p><p className="mt-1 text-xs text-[var(--muted)]">{session.kind === "running" ? formatPace(session.average_pace_seconds) : session.rpe !== null ? `RPE ${session.rpe}` : ""}</p></div></article>)}</div> : <div className="card p-6 text-sm text-[var(--muted)]">Aún no hay sesiones de cardio.</div>}</section>
+      <section className="mt-10"><p className="eyebrow mb-4">Histórico reciente</p>{history.length ? <div className="space-y-3">{history.map((session) => <article className="card flex items-center justify-between gap-4 p-5" key={session.id}><div><p className="font-medium">{cardioKindLabels[session.kind]}{session.workout_type ? ` · ${runningTypeLabels[session.workout_type]}` : ""}</p><p className="mt-1 text-sm text-[var(--muted)]">{new Intl.DateTimeFormat("es-ES", { day: "numeric", month: "short", year: "numeric" }).format(new Date(session.performed_at))} · {formatDuration(session.duration_seconds)}</p></div><div className="text-right"><p className="font-medium">{session.distance_km ? `${session.distance_km} km` : formatDuration(session.duration_seconds)}</p><p className="mt-1 text-sm text-[var(--muted)]">{session.kind === "running" ? formatPace(session.average_pace_seconds) : session.rpe !== null ? `RPE ${session.rpe}` : ""}</p></div></article>)}</div> : <div className="card p-6 text-sm text-[var(--muted)]">Aún no hay sesiones de cardio.</div>}</section>
     </main>
   );
 }

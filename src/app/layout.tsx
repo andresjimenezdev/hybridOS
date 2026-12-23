@@ -12,13 +12,13 @@ export const metadata: Metadata = {
   description: "Sistema personal de salud, entrenamiento y rendimiento deportivo.",
   applicationName: "HybridOS",
   manifest: "/manifest.webmanifest",
-  appleWebApp: { capable: true, statusBarStyle: "default", title: "HybridOS" },
+  appleWebApp: { capable: true, statusBarStyle: "black-translucent", title: "HybridOS" },
   icons: { icon: [{ url: "/icon-192.png", sizes: "192x192", type: "image/png" }], apple: "/apple-touch-icon.png" },
 };
 
 export const viewport: Viewport = {
-  colorScheme: "light dark",
-  themeColor: "#f5f1ed",
+  colorScheme: "dark",
+  themeColor: "#000000",
   width: "device-width",
   initialScale: 1,
   minimumScale: 1,
