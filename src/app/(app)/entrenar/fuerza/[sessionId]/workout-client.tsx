@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { cancelStrengthSession, finishStrengthSession } from "@/app/(app)/entrenar/actions";
+import { SaveQueue, type FlushResult, type SendResult } from "@/lib/save-queue";
 
 export type WorkoutSet = { id: string; set_number: number; weight_kg: number | null; reps: number | null; duration_seconds: number | null; rir: number | null; completed: boolean };
 export type PreviousPerformance = { date: string; weight: number | null; reps: number[] } | null;
@@ -16,6 +17,31 @@ export type WorkoutExercise = {
 };
 
 type SavePayload = Record<string, string | number | boolean | null>;
+type SaveState = FlushResult["status"] | "saving";
+
+const SAVE_TIMEOUT_MS = 15_000;
+const SAVE_RETRY_MS = 8_000;
+const saveLabels: Record<SaveState, string> = {
+  saved: "Guardado",
+  saving: "Guardando…",
+  offline: "Sin conexión · guardado local",
+  error: "Error al guardar · guardado local",
+  invalid: "Hay un valor no válido",
+};
+
+async function sendSave(payload: SavePayload): Promise<SendResult> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), SAVE_TIMEOUT_MS);
+  try {
+    const response = await fetch("/api/strength/autosave", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(payload), signal: controller.signal });
+    if (response.ok) return "ok";
+    return response.status === 400 ? "invalid" : "error";
+  } catch {
+    return "offline";
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 
 const repOptions = Array.from({ length: 51 }, (_, value) => value);
 const rirOptions = Array.from({ length: 21 }, (_, index) => index / 2);
@@ -34,7 +60,8 @@ export function WorkoutClient({ sessionId, sessionName, initialExercises }: { se
   const restStorageKey = `${storageKey}:rest-ends-at`;
   const [exercises, setExercises] = useState(initialExercises);
   const [activeIndex, setActiveIndex] = useState(() => Math.max(0, initialExercises.findIndex((item) => !item.completed)));
-  const [saveState, setSaveState] = useState<"saved" | "saving" | "offline">("saved");
+  const [saveState, setSaveState] = useState<SaveState>("saved");
+  const [invalidKeys, setInvalidKeys] = useState<string[]>([]);
   const [finishError, setFinishError] = useState<string | null>(null);
   const [showCompletion, setShowCompletion] = useState(false);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
@@ -44,25 +71,19 @@ export function WorkoutClient({ sessionId, sessionName, initialExercises }: { se
   const [finishing, startTransition] = useTransition();
   const [cancelling, startCancelling] = useTransition();
   const finishRequested = useRef(false);
-  const queue = useRef(new Map<string, SavePayload>());
+  const queue = useRef(new SaveQueue<SavePayload>(sendSave));
+  const loadedExercises = useRef(initialExercises);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const flush = useCallback(async () => {
-    if (!navigator.onLine) { setSaveState("offline"); return false; }
-    const pending = [...queue.current.entries()];
-    if (!pending.length) { setSaveState("saved"); return true; }
-    setSaveState("saving");
-    let allSaved = true;
-    await Promise.all(pending.map(async ([key, payload]) => {
-      try {
-        const response = await fetch("/api/strength/autosave", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
-        if (!response.ok) throw new Error("save failed");
-        queue.current.delete(key);
-      } catch { allSaved = false; }
-    }));
-    setSaveState(allSaved ? "saved" : "offline");
-    if (allSaved) localStorage.removeItem(storageKey);
-    return allSaved;
+  const flush = useCallback(async (): Promise<FlushResult> => {
+    if (!navigator.onLine) { setSaveState("offline"); return { status: "offline", invalidKeys: [] }; }
+    if (queue.current.size) setSaveState("saving");
+    const result = await queue.current.flush();
+    // An edit made after this flush ended has its own save scheduled.
+    if (result.status !== "saved" || !queue.current.size) setSaveState(result.status);
+    setInvalidKeys(result.invalidKeys);
+    if (!queue.current.size) localStorage.removeItem(storageKey);
+    return result;
   }, [storageKey]);
 
   const scheduleSave = useCallback((key: string, payload: SavePayload) => {
@@ -94,6 +115,9 @@ export function WorkoutClient({ sessionId, sessionName, initialExercises }: { se
   }, [flush, storageKey]);
 
   useEffect(() => {
+    // Only unsaved edits are a draft: storing what the server sent would later
+    // overwrite newer data, or replace a draft that is still being restored.
+    if (exercises === loadedExercises.current || !queue.current.size) return;
     localStorage.setItem(storageKey, JSON.stringify(exercises));
   }, [exercises, storageKey]);
 
@@ -102,6 +126,12 @@ export function WorkoutClient({ sessionId, sessionName, initialExercises }: { se
     window.addEventListener("online", handleOnline);
     return () => { window.removeEventListener("online", handleOnline); if (timer.current) clearTimeout(timer.current); };
   }, [flush]);
+
+  useEffect(() => {
+    if (saveState !== "offline" && saveState !== "error") return;
+    const interval = window.setInterval(() => { void flush(); }, SAVE_RETRY_MS);
+    return () => window.clearInterval(interval);
+  }, [flush, saveState]);
 
   useEffect(() => {
     const storedEnd = Number(localStorage.getItem(restStorageKey));
@@ -143,6 +173,11 @@ export function WorkoutClient({ sessionId, sessionName, initialExercises }: { se
   const completedExerciseCount = useMemo(() => exercises.filter(exerciseIsDone).length, [exercises]);
   const progress = Math.round((completedExerciseCount / Math.max(1, exercises.length)) * 100);
   if (!current) return <p>No hay ejercicios en esta sesión.</p>;
+
+  function invalidMessage(keys: string[]) {
+    const names = exercises.filter((exercise) => keys.includes(`exercise:${exercise.id}`) || exercise.sets.some((set) => keys.includes(`set:${set.id}`))).map((exercise) => exercise.name);
+    return `Revisa ${names.join(", ") || "los datos"}: hay un valor fuera de rango y no se ha guardado. Sensaciones va de 1 a 10, el peso de 0 a 1000 kg y los segundos de 1 a 3600.`;
+  }
 
   function updateSet(setId: string, changes: Partial<WorkoutSet>) {
     const existing = current.sets.find((set) => set.id === setId);
@@ -194,10 +229,10 @@ export function WorkoutClient({ sessionId, sessionName, initialExercises }: { se
     finishRequested.current = true;
     setFinishError(null);
     updateExercise({ completed: true });
-    const saved = await flush();
-    if (!saved) {
+    const { status } = await flush();
+    if (status !== "saved") {
       finishRequested.current = false;
-      setFinishError("No se han podido guardar todos los cambios. Comprueba la conexión y vuelve a intentarlo.");
+      if (status !== "invalid") setFinishError("No se han podido guardar todos los cambios. Comprueba la conexión y vuelve a intentarlo.");
       return;
     }
     startTransition(async () => {
@@ -236,7 +271,7 @@ export function WorkoutClient({ sessionId, sessionName, initialExercises }: { se
     <main className="mx-auto max-w-2xl">
       {showCompletion ? <div className="completion-overlay" role="status"><div className="completion-mark" aria-hidden="true">✓</div><p className="mt-6 text-2xl font-semibold">Entrenamiento completado</p><p className="mt-2 text-sm text-white/65">Guardando tu progreso…</p></div> : null}
       {showCancelConfirm ? <div aria-labelledby="cancel-workout-title" aria-modal="true" className="fixed inset-0 z-[70] grid place-items-end bg-black/55 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] backdrop-blur-sm sm:place-items-center" role="dialog"><div className="w-full max-w-md rounded-[2rem] bg-[var(--surface)] p-6 shadow-2xl"><p className="eyebrow">Sesión en curso</p><h2 className="mt-2 text-2xl font-semibold tracking-[-0.04em]" id="cancel-workout-title">¿Cancelar entrenamiento?</h2><p className="mt-3 text-sm leading-6 text-[var(--muted)]">Se descartarán las series de esta sesión. Si formaba parte de tu planificación, volverá a aparecer como pendiente.</p><div className="mt-6 grid gap-2"><button autoFocus className="primary-button" disabled={cancelling} onClick={() => setShowCancelConfirm(false)} type="button">Seguir entrenando</button><button className="secondary-button border-[color:var(--danger)]/30 text-[var(--danger)]" disabled={cancelling} onClick={cancel} type="button">{cancelling ? "Cancelando…" : "Sí, cancelar sesión"}</button></div></div></div> : null}
-      <div className="mb-6 flex items-center justify-between"><div><p className="eyebrow">{sessionName}</p><p className="mt-2 text-xs text-[var(--muted)]">Ejercicio {activeIndex + 1} de {exercises.length}</p></div><span className={`text-xs ${saveState === "offline" ? "text-[var(--warning)]" : "text-[var(--muted)]"}`}>{saveState === "saved" ? "Guardado" : saveState === "saving" ? "Guardando…" : "Sin conexión · guardado local"}</span></div>
+      <div className="mb-6 flex items-center justify-between"><div><p className="eyebrow">{sessionName}</p><p className="mt-2 text-xs text-[var(--muted)]">Ejercicio {activeIndex + 1} de {exercises.length}</p></div><span className={`text-xs ${saveState === "saved" || saveState === "saving" ? "text-[var(--muted)]" : "text-[var(--warning)]"}`}>{saveLabels[saveState]}</span></div>
       <div className="mb-8 h-1 overflow-hidden rounded-full bg-[var(--line)]"><div className="h-full rounded-full bg-[var(--foreground)] transition-all" style={{ width: `${progress}%` }} /></div>
       <section aria-label="Resumen del entrenamiento" className="card mb-5 p-4">
         <div className="mb-3 flex items-center justify-between"><p className="eyebrow">Entrenamiento</p><p className="text-xs font-medium text-[var(--muted)]">{completedExerciseCount}/{exercises.length}</p></div>
@@ -275,6 +310,7 @@ export function WorkoutClient({ sessionId, sessionName, initialExercises }: { se
         </div>
         <div className="space-y-5 border-t border-[var(--line)] p-6"><label className="block text-sm font-medium">Sensaciones <span className="text-[var(--muted)]">1–10</span><input className="field mt-2" inputMode="numeric" max="10" min="1" onChange={(event) => updateExercise({ feeling: event.target.value === "" ? null : Number(event.target.value) })} type="number" value={current.feeling ?? ""} /></label><div><p className="text-sm font-medium">Molestia</p><div className="mt-2 grid grid-cols-2 gap-2"><button className={`secondary-button ${!current.has_pain ? "border-[var(--foreground)]" : ""}`} onClick={() => updateExercise({ has_pain: false })} type="button">No</button><button className={`secondary-button ${current.has_pain ? "border-[var(--danger)] text-[var(--danger)]" : ""}`} onClick={() => updateExercise({ has_pain: true })} type="button">Sí</button></div></div><label className="block text-sm font-medium">Notas<textarea className="field mt-2 min-h-24 resize-y" onChange={(event) => updateExercise({ notes: event.target.value })} value={current.notes ?? ""} /></label></div>
       </section>
+      {invalidKeys.length ? <p className="mt-4 rounded-2xl bg-[color:var(--warning)]/10 p-4 text-sm text-[var(--warning)]" role="alert">{invalidMessage(invalidKeys)}</p> : null}
       {finishError ? <p className="mt-4 rounded-2xl bg-[color:var(--danger)]/10 p-4 text-sm text-[var(--danger)]" role="alert">{finishError}</p> : null}
       {cancelError ? <p className="mt-4 rounded-2xl bg-[color:var(--danger)]/10 p-4 text-sm text-[var(--danger)]" role="alert">{cancelError}</p> : null}
       <div className="mt-5 flex gap-3">{activeIndex > 0 ? <button className="secondary-button flex-1" onClick={() => setActiveIndex(activeIndex - 1)} type="button">Anterior</button> : null}{activeIndex < exercises.length - 1 ? <button className="primary-button flex-1" onClick={goNext} type="button">Siguiente</button> : <button className="primary-button flex-1" disabled={finishing || saveState === "offline"} onClick={() => void finish()} type="button">{finishing ? "Terminando…" : "Terminar entrenamiento"}</button>}</div>
