@@ -22,7 +22,9 @@ export default async function WeekPage({ searchParams }: { searchParams: Promise
   const currentWeek = isoWeekStart(today);
   const { week } = await searchParams;
   const weekStart = /^\d{4}-\d{2}-\d{2}$/.test(week ?? "") && !Number.isNaN(Date.parse(week!)) ? isoWeekStart(week!) : currentWeek;
-  const sessions = await loadWeek(await createClient(), weekStart);
+  const supabase = await createClient();
+  const [sessions, { data: partnerData }] = await Promise.all([loadWeek(supabase, weekStart), supabase.rpc("partner_activity", { week_start: weekStart })]);
+  const partners = (partnerData ?? []) as Array<{ partner_id: string; partner_name: string; trained_on: string[] }>;
   const workouts = sessions.filter((session) => session.kind !== "rest");
   const rows = Array.from({ length: 7 }, (_, index) => addDays(weekStart, index)).flatMap((date) => {
     const planned = sessions.filter((session) => session.scheduled_date === date);
@@ -53,6 +55,7 @@ export default async function WeekPage({ searchParams }: { searchParams: Promise
           );
         })}
       </ul>
+      {partners.map((partner) => <p className="card mt-4 flex items-center gap-3 px-4.5 py-4 text-[0.9375rem]" key={partner.partner_id}><span className="min-w-0 truncate">{partner.partner_name}</span><span className="ml-auto shrink-0 text-[var(--muted)]">{partner.trained_on.length ? `Ha entrenado ${partner.trained_on.map((date) => new Intl.DateTimeFormat("es-ES", { weekday: "short", timeZone: "UTC" }).format(new Date(`${date}T12:00:00Z`))).join(", ")}` : "Aún no ha entrenado"}</span></p>)}
       <div className="mt-6 grid grid-cols-2 gap-2.5"><Link className="secondary-button" href={`/planificacion?week=${weekStart}`}>Editar semana</Link><Link className="secondary-button" href="/entrenar/plantillas">Plantillas</Link></div>
       <Link className="mt-2 flex min-h-12 items-center justify-center text-[var(--muted)]" href="/entrenar/cardio">Registrar cardio no planificado</Link>
       {weekStart !== currentWeek ? <Link className="flex min-h-12 items-center justify-center text-[var(--muted)]" href="/entrenar">Volver a esta semana</Link> : null}

@@ -13,7 +13,7 @@ export default async function ExerciseProgressPage({ params }: { params: Promise
   const supabase = await createClient();
   const [{ data: exercise }, { data: logsData }] = await Promise.all([
     supabase.from("exercises").select("id,name,muscle_group").eq("id", exerciseId).maybeSingle(),
-    supabase.from("strength_exercise_logs").select("id,created_at,strength_sets(set_number,weight_kg,reps,completed),strength_sessions!inner(started_at,status)").eq("exercise_id", exerciseId).eq("strength_sessions.status", "completed").order("created_at", { ascending: true }),
+    supabase.from("strength_exercise_logs").select("id,created_at,strength_sets(set_number,weight_kg,reps,completed),strength_sessions!inner(started_at,status)").eq("strength_sets.is_warmup", false).eq("exercise_id", exerciseId).eq("strength_sessions.status", "completed").order("created_at", { ascending: true }),
   ]);
   if (!exercise) notFound();
   const logs = (logsData ?? []) as unknown as Log[];

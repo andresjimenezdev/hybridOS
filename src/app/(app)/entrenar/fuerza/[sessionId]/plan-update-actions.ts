@@ -30,7 +30,7 @@ export async function acceptPlanUpdate(sessionId: string) {
   if (!rows.length) throw new Error("No hay cambios pendientes.");
   const [{ data: exerciseData }, { data: logData }] = await Promise.all([
     supabase.from("exercises").select("id,name,external_key").eq("user_id", user.id),
-    supabase.from("strength_exercise_logs").select("id,exercise_id,completed,strength_sets(id,set_number,completed)")
+    supabase.from("strength_exercise_logs").select("id,exercise_id,completed,strength_sets(id,set_number,completed,is_warmup)")
       .eq("strength_session_id", sessionId).eq("user_id", user.id),
   ]);
   const exercises = exerciseData ?? [];
@@ -54,12 +54,14 @@ export async function acceptPlanUpdate(sessionId: string) {
       await supabase.from("strength_exercise_logs").update(values).eq("id", existing.id).eq("user_id", user.id);
       const sets = Array.isArray(existing.strength_sets) ? existing.strength_sets : [];
       const maxSet = sets.reduce((max, set) => Math.max(max, set.set_number), 0);
-      if (targetSets > maxSet) {
-        await supabase.from("strength_sets").insert(Array.from({ length: targetSets - maxSet }, (_, offset) => ({
+      // Warm-ups take numbers too, so the target is compared with the other sets.
+      const working = sets.filter((set) => !set.is_warmup).sort((a, b) => a.set_number - b.set_number);
+      if (targetSets > working.length) {
+        await supabase.from("strength_sets").insert(Array.from({ length: targetSets - working.length }, (_, offset) => ({
           user_id: user.id, exercise_log_id: existing.id, set_number: maxSet + offset + 1,
         })));
       }
-      const removable = sets.filter((set) => set.set_number > targetSets && !set.completed).map((set) => set.id);
+      const removable = working.slice(targetSets).filter((set) => !set.completed).map((set) => set.id);
       if (removable.length) await supabase.from("strength_sets").delete().in("id", removable).eq("user_id", user.id);
     } else if (!existing) {
       const { data: created } = await supabase.from("strength_exercise_logs").insert({

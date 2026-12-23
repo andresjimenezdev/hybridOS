@@ -1,5 +1,5 @@
 export type LoggedSet = { set_number: number; weight_kg: number | null; reps: number | null; completed: boolean };
-export type HistoryLog = { exercise_id: string; date: string; muscle: string; sets: LoggedSet[] };
+export type HistoryLog = { exercise_id: string; name?: string; date: string; muscle: string; pain?: boolean; sets: LoggedSet[] };
 export type Trend = "up" | "flat" | "down" | null;
 
 /** After a longer break, last time's performance no longer justifies adding weight. */
@@ -22,11 +22,11 @@ export function weightStep(equipment: string | null | undefined) {
   return isDumbbell(equipment) ? 1 : 2.5;
 }
 
-/** Kilos to add when every set reached the top of the rep range last time; otherwise null. */
+/** Kilos to add when every set reached the top of the rep range last time, without pain; otherwise null. */
 export function progression({ previous, targetSets, repsMax, equipment, today }: {
-  previous: { date: string; sets: LoggedSet[] } | null; targetSets: number | null; repsMax: number | null; equipment?: string | null; today: string;
+  previous: { date: string; pain?: boolean; sets: LoggedSet[] } | null; targetSets: number | null; repsMax: number | null; equipment?: string | null; today: string;
 }) {
-  if (!previous || !repsMax || daysBetween(previous.date, today) > PROGRESSION_MAX_AGE_DAYS) return null;
+  if (!previous || previous.pain || !repsMax || daysBetween(previous.date, today) > PROGRESSION_MAX_AGE_DAYS) return null;
   const sets = doneSets(previous.sets);
   if (!sets.length || sets.length < (targetSets ?? 1)) return null;
   if (!sets.every((set) => (set.weight_kg ?? 0) > 0 && (set.reps ?? 0) >= repsMax)) return null;
@@ -92,4 +92,71 @@ export function weeklySets(sessions: WeekSession[], sessionId: string) {
 
 export function formatNumber(value: number | null | undefined, decimals = 2) {
   return value === null || value === undefined ? "—" : value.toLocaleString("es-ES", { maximumFractionDigits: decimals, useGrouping: "always" });
+}
+
+const PLATEAU_RECENT_DAYS = 21;
+
+/**
+ * Stuck: trained regularly for three weeks without beating the weeks before.
+ * Needs enough sessions on both sides, so a break or a new exercise never counts.
+ */
+export function isPlateau(logs: Array<{ date: string; sets: LoggedSet[] }>, today: string) {
+  const recent: number[] = [];
+  const earlier: number[] = [];
+  let newest = Infinity;
+  for (const log of logs) {
+    const age = daysBetween(log.date, today);
+    const max = estimatedMax(log.sets);
+    if (max === null || age < 0 || age >= TREND_WINDOW_DAYS * 2) continue;
+    newest = Math.min(newest, age);
+    (age < PLATEAU_RECENT_DAYS ? recent : earlier).push(max);
+  }
+  return recent.length >= 3 && earlier.length >= 2 && newest <= 14 && Math.max(...recent) <= Math.max(...earlier) * 1.005;
+}
+
+/** About ten percent less, in kilos that can actually be loaded. */
+export function deloadWeight(sets: LoggedSet[], equipment: string | null | undefined) {
+  const top = Math.max(0, ...doneSets(sets).map((set) => set.weight_kg ?? 0));
+  const step = isDumbbell(equipment) ? 2 : 2.5;
+  const weight = Math.round((top * 0.9) / step) * step;
+  return weight > 0 && weight < top ? weight : null;
+}
+
+export type ExerciseRecord = { best_max: number | null; top_weight: number };
+
+/** Sets that beat everything done before, including earlier sets of the same day. */
+export function recordSets(sets: Array<LoggedSet & { id: string }>, record: ExerciseRecord | null) {
+  const ids = new Set<string>();
+  if (!record) return ids;
+  let { best_max: bestMax, top_weight: topWeight } = record;
+  for (const set of sets) {
+    if (!set.completed || !set.weight_kg || !set.reps) continue;
+    const max = estimatedMax([set]);
+    const heavier = set.weight_kg > topWeight;
+    // Rounding hides differences the database keeps to more decimals.
+    const stronger = max !== null && bestMax !== null && max > bestMax + 0.01;
+    if (heavier || stronger) ids.add(set.id);
+    topWeight = Math.max(topWeight, set.weight_kg);
+    if (max !== null) bestMax = Math.max(bestMax ?? 0, max);
+  }
+  return ids;
+}
+
+export const BAR_WEIGHTS = [20, 15, 10];
+const PLATES = [25, 20, 15, 10, 5, 2.5, 1.25];
+
+export function usesBarbell(equipment: string | null | undefined) {
+  return /^(barra|barbell)/i.test(equipment?.trim() ?? "");
+}
+
+/** Plates for each side. `missing` is what cannot be loaded in total, or null when below the bar. */
+export function platesPerSide(weight: number, bar: number) {
+  if (weight < bar) return null;
+  let side = Math.round(((weight - bar) / 2) * 1000) / 1000;
+  const plates = PLATES.flatMap((plate) => {
+    const count = Math.floor(side / plate + 1e-9);
+    side = Math.round((side - count * plate) * 1000) / 1000;
+    return Array.from({ length: count }, () => plate);
+  });
+  return { plates, missing: side * 2 };
 }

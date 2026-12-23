@@ -56,7 +56,7 @@ export default async function ProgressPage({ searchParams }: { searchParams: Pro
   const start = rangeStart(today, range);
   const supabase = await createClient();
 
-  let strengthQuery = supabase.from("strength_sessions").select("started_at,strength_exercise_logs(exercise_id,exercises(name),strength_sets(set_number,weight_kg,reps,completed))").eq("status", "completed").order("started_at");
+  let strengthQuery = supabase.from("strength_sessions").select("started_at,strength_exercise_logs(exercise_id,exercises(name),strength_sets(set_number,weight_kg,reps,completed))").eq("strength_exercise_logs.strength_sets.is_warmup", false).eq("status", "completed").order("started_at");
   let cardioQuery = supabase.from("cardio_sessions").select("kind,performed_at,duration_seconds,distance_km,average_pace_seconds,rpe,average_heart_rate").order("performed_at");
   let healthQuery = supabase.from("health_metrics").select("measured_on,source,weight_kg").order("measured_on");
   let measurementQuery = supabase.from("body_measurements").select("measured_on,waist_cm").order("measured_on");
@@ -116,6 +116,7 @@ export default async function ProgressPage({ searchParams }: { searchParams: Pro
     <main>
       <SectionHeading eyebrow={rangeLabel.days ? `Últim${range === "4w" ? "as" : "os"} ${rangeLabel.label}` : "Todo el histórico"} title="Progreso" />
       <nav aria-label="Periodo" className="grid grid-cols-4 gap-1.5">{progressRanges.map((item) => <Link aria-current={range === item.value ? "true" : undefined} className={`grid h-11 place-items-center rounded-[0.9375rem] text-[0.9375rem] ${range === item.value ? "bg-white text-black" : "bg-[var(--surface)] text-[#c8c8c8]"}`} href={`/progreso?range=${item.value}`} key={item.value} scroll={false}>{item.label.replace("semanas", "sem")}</Link>)}</nav>
+      <div className="mt-2.5 grid grid-cols-2 gap-2.5"><Link className="secondary-button" href="/progreso/semana">Resumen semanal</Link><Link className="secondary-button" href="/progreso/records">Récords</Link></div>
 
       <div className="mt-4"><WeekCard footer={`${strength.length} sesiones de fuerza en el periodo`} summary={volume} title="Volumen" unit="kg" /></div>
 

@@ -12,6 +12,8 @@ const paths = {
   chevronDown: "M7 10l5 5 5-5",
   chevronLeft: "M15 6l-6 6 6 6",
   chevronRight: "M9 6l6 6-6 6",
+  trophy: "M8 4h8v5a4 4 0 0 1-8 0ZM8 5.5H4.5c0 3 1.2 4.5 3.8 5M16 5.5h3.5c0 3-1.2 4.5-3.8 5M12 13v4M8.5 20h7M10 17h4v3h-4Z",
+  swap: "M4 8h14M14.5 4.5 18 8l-3.5 3.5M20 16H6M9.5 12.5 6 16l3.5 3.5",
   clock: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18ZM12 7.5V12H8.5",
   settings: "M4 8h9M17 8h3M4 16h3M11 16h9M15 5.5v5M9 13.5v5",
   refresh: "M19 8a8 8 0 1 0 1 6M19.5 4v4.5H15",
