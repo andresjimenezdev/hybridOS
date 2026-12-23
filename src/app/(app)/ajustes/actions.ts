@@ -9,6 +9,8 @@ import { ownsSheet } from "@/lib/google/owner";
 import { readSheet } from "@/lib/google/sheets";
 import { createClient } from "@/lib/supabase/server";
 import { addDays } from "@/lib/date";
+import { disconnectStrava } from "@/lib/strava/sync";
+import { createAdminClient } from "@/lib/supabase/admin";
 
 export async function retryGoogleSync() {
   const supabase = await createClient();
@@ -164,6 +166,13 @@ export async function endFollow(followerId: string) {
   const { error } = await supabase.from("plan_follows").delete().eq("follower_id", followerId);
   if (error) throw new Error("No se pudo dejar de compartir la rutina.");
   revalidatePath("/ajustes");
+}
+
+export async function leaveStrava() {
+  const { user } = await account();
+  await disconnectStrava(createAdminClient(), user.id);
+  revalidatePath("/", "layout");
+  redirect("/ajustes?strava=fuera");
 }
 
 /** Training days are only visible while both people have this on. */

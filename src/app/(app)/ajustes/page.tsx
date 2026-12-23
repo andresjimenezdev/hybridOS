@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { cancelInvite, createInvite, endFollow, reconcileLegacyStrength, retryGoogleSync, setActivitySharing, setFollowCardio } from "./actions";
+import { cancelInvite, createInvite, endFollow, leaveStrava, reconcileLegacyStrength, retryGoogleSync, setActivitySharing, setFollowCardio } from "./actions";
 import { signOut } from "@/app/auth/actions";
+import { StravaSync } from "@/components/strava-sync";
+import { stravaConfig } from "@/lib/strava/client";
 import { ExportData } from "@/components/export-data";
 import { RestAlerts } from "@/components/rest-alerts";
 import { Icon } from "@/components/icon";
@@ -13,16 +15,26 @@ import { createClient } from "@/lib/supabase/server";
 import { currentUserId } from "@/lib/supabase/user";
 
 type Follow = { follower_id: string; leader_id: string; leader_name: string; follower_name: string; include_cardio: boolean; leader_shares: boolean; follower_shares: boolean };
+const stravaMessages: Record<string, string> = {
+  ok: "Strava conectado. Tus carreras ya están en HybridOS.",
+  pendiente: "Strava conectado. Las carreras llegarán en cuanto Strava responda.",
+  fuera: "Strava desconectado. Se han borrado las carreras importadas.",
+  cancelado: "No se ha conectado Strava. Si has pulsado Autorizar, puede que la app haya llegado a su límite de personas.",
+  permiso: "Falta el permiso para ver tus actividades. Vuelve a conectar y déjalo marcado.",
+  caducado: "La conexión ha caducado. Vuelve a intentarlo desde aquí.",
+  usado: "Esa cuenta de Strava ya está conectada a otra persona en HybridOS.",
+  error: "Strava no ha respondido bien. Vuelve a intentarlo en unos minutos.",
+};
 type SyncLog = { id: string; direction: string; entity_type: string; status: string; attempted_at: string | null; completed_at: string | null; error_message: string | null };
 
 function time(value: string | null) {
   return value ? new Intl.DateTimeFormat("es-ES", { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" }).format(new Date(value)) : "Nunca";
 }
 
-export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ reconciled?: string }> }) {
-  const { reconciled } = await searchParams;
+export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ reconciled?: string; strava?: string }> }) {
+  const { reconciled, strava: stravaResult } = await searchParams;
   const supabase = await createClient();
-  const [userId, { data }, { data: appleHealth }, { data: followData }, { data: invite }] = await Promise.all([
+  const [userId, { data }, { data: appleHealth }, { data: followData }, { data: invite }, { data: strava }] = await Promise.all([
     currentUserId(supabase),
     supabase.from("sync_log").select("id,direction,entity_type,status,attempted_at,completed_at,error_message")
       .order("created_at", { ascending: false }).limit(30),
@@ -30,6 +42,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       .order("updated_at", { ascending: false }).limit(1).maybeSingle(),
     supabase.from("plan_follows").select("follower_id,leader_id,leader_name,follower_name,include_cardio,leader_shares,follower_shares").order("created_at"),
     supabase.from("plan_invites").select("token,leader_name,expires_at").gt("expires_at", new Date().toISOString()).maybeSingle(),
+    supabase.from("strava_connections").select("athlete_name,synced_at,last_error").maybeSingle(),
   ]);
   if (!userId) redirect("/login");
   const owner = ownsSheet(userId);
@@ -72,6 +85,22 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       </section> : null}
       <h2 className="mb-3 mt-8 text-[1.0625rem] font-medium">Entreno</h2>
       <RestAlerts />
+      {stravaConfig() || strava || owner ? <section aria-labelledby="strava-title" className="mt-2.5">
+        <div className="card p-5">
+          <h3 className="font-medium" id="strava-title">Strava</h3>
+          {stravaResult && stravaMessages[stravaResult] ? <p className={`mt-2 text-sm leading-6 ${["ok", "fuera"].includes(stravaResult) ? "text-[var(--success)]" : "text-[var(--warning)]"}`} role="status">{stravaMessages[stravaResult]}</p> : null}
+          {strava ? (
+            <>
+              <p className="mt-1 text-sm leading-6 text-[var(--muted)]">{strava.athlete_name ? `Conectado como ${strava.athlete_name}. ` : ""}Última comprobación: {time(strava.synced_at)}. Tus carreras aparecen al abrir Hoy; solo las ves tú y no pasan a la hoja de Google.</p>
+              {strava.last_error ? <p className="mt-2 text-sm text-[var(--warning)]">La última comprobación ha fallado. Se volverá a intentar sola.</p> : null}
+              <StravaSync />
+              <form action={leaveStrava}><SubmitButton className="mt-1 min-h-11 w-full text-[var(--danger)]" pendingLabel="Desconectando…">Desconectar y borrar sus carreras</SubmitButton></form>
+            </>
+          ) : stravaConfig() ? (
+            <><p className="mt-1 text-sm leading-6 text-[var(--muted)]">Importa tus carreras del último año y las nuevas al abrir la app. Si tenías una planificada ese día, se marca como hecha.</p><a className="mt-4 inline-flex min-h-13 w-full items-center justify-center rounded-[1.125rem] bg-[#fc5200] font-medium text-white" href="/api/strava/connect">Conectar con Strava</a></>
+          ) : <p className="mt-1 text-sm leading-6 text-[var(--muted)]">Para conectarlo faltan las variables STRAVA_CLIENT_ID y STRAVA_CLIENT_SECRET en Vercel.</p>}
+        </div>
+      </section> : null}
       {owner ? <>
       <h2 className="mb-3 mt-8 text-[1.0625rem] font-medium">Conexiones</h2>
       <section className="card divide-y divide-[var(--line)]"><div className="flex items-center justify-between p-5"><div><p className="font-medium">Supabase</p><p className="mt-1 text-sm text-[var(--muted)]">Fuente de verdad</p></div><span className="text-sm text-[var(--success)]">Guardado</span></div><div className="flex items-center justify-between p-5"><div><p className="font-medium">Apple Health</p><p className="mt-1 text-sm text-[var(--muted)]">Última recepción {time(appleHealth?.updated_at ?? null)}</p></div><span className={`text-sm ${appleHealth ? "text-[var(--success)]" : "text-[var(--muted)]"}`}>{appleHealth ? "Conectado" : "Sin datos"}</span></div><div className="flex items-center justify-between p-5"><div><p className="font-medium">Planificación</p><p className="mt-1 text-sm text-[var(--muted)]">Última comprobación {time(latestInbound?.completed_at ?? null)}</p></div><span className={`text-sm ${latestInbound?.status === "failed" ? "text-[var(--warning)]" : "text-[var(--success)]"}`}>{latestInbound?.status === "failed" ? "Revisar" : "Actualizada"}</span></div><div className="flex items-center justify-between p-5"><div><p className="font-medium">Resultados</p><p className="mt-1 text-sm text-[var(--muted)]">Última sincronización {time(latestOutbound?.completed_at ?? null)}</p></div><span className={`text-sm ${pending.length ? "text-[var(--warning)]" : "text-[var(--success)]"}`}>{pending.length ? `${pending.length} pendiente${pending.length === 1 ? "" : "s"}` : "Al día"}</span></div></section>

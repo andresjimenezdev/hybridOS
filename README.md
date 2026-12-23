@@ -53,6 +53,7 @@ Abrir `http://localhost:3000`.
 | `SUPABASE_PUBLISHABLE_KEY` | servidor | fallback automático de la integración Vercel/Supabase |
 | `SUPABASE_SERVICE_ROLE_KEY` | servidor/script | solo migración legado; nunca frontend |
 | `HYBRIDOS_USER_ID` | servidor/script | UUID del propietario de la hoja de Google y de Apple Health. Sin ella, Google Sheets queda en pausa |
+| `STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET` | servidor | App de Strava para importar carreras. Sin ellas, Strava no aparece como opción |
 | `GOOGLE_SERVICE_ACCOUNT_EMAIL` | servidor | cuenta de servicio de Sheets |
 | `GOOGLE_PRIVATE_KEY` | servidor | clave privada de Google, saltos como `\\n` |
 | `GOOGLE_SHEETS_SPREADSHEET_ID` | servidor | `1XGrFyCW-fS5-rRiBMsjtWR8f4peHz_gu05Z4Qx3URH8` |

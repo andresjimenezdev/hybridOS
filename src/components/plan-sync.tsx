@@ -17,7 +17,14 @@ export function PlanSync() {
     syncingRef.current = true;
     setSyncing(true);
     try {
-      const response = await fetch("/api/google/sync-plan", { method: "POST" });
+      // After the plan, so that a run can be matched with what was planned.
+      const importRuns = async () => {
+        const response = await fetch(`/api/strava/sync${manual ? "?manual" : ""}`, { method: "POST" }).catch(() => null);
+        const runs = response?.ok ? await response.json() as { added: number; changed: number } : null;
+        if (runs?.added) setMessage(runs.added === 1 ? "Carrera importada de Strava" : `${runs.added} carreras importadas`);
+        if (runs?.changed) router.refresh();
+      };
+      const response = await fetch("/api/google/sync-plan", { method: "POST" }).finally(() => { void importRuns(); });
       if (!response.ok && response.status !== 207) throw new Error("sync unavailable");
       const result = await response.json() as { updated?: number; needsReview?: number; updatesAvailable?: number; rejected?: number };
       sessionStorage.setItem("hybridos:last-plan-check", String(Date.now()));

@@ -26,10 +26,12 @@ function average(values: number[]) {
 export async function exportBridgeTables(supabase: BridgeSupabase, userId: string) {
   const [strengthResult, cardioResult, healthResult, measurementResult, plannedResult] = await Promise.all([
     supabase.from("strength_sessions").select("id,name,started_at,completed_at,planned_sessions(session_key),strength_exercise_logs(feeling,has_pain,notes,exercises(name,external_key),strength_sets(id,set_number,weight_kg,reps,duration_seconds,rir,completed))").eq("strength_exercise_logs.strength_sets.is_warmup", false).eq("user_id", userId).eq("status", "completed").order("started_at"),
-    supabase.from("cardio_sessions").select("id,kind,performed_at,duration_seconds,distance_km,average_pace_seconds,average_heart_rate,max_heart_rate,rpe,talk_test,feeling,notes,planned_sessions(session_key,title)").eq("user_id", userId).order("performed_at"),
+    supabase.from("cardio_sessions").select("id,kind,performed_at,duration_seconds,distance_km,average_pace_seconds,average_heart_rate,max_heart_rate,rpe,talk_test,feeling,notes,planned_sessions(session_key,title)").eq("user_id", userId)
+      // Strava does not allow its data to feed AI tools, which is what these tabs are for.
+      .or("external_source.is.null,external_source.neq.strava").order("performed_at"),
     supabase.from("health_metrics").select("measured_on,updated_at,weight_kg,body_fat_percent,bmi,lean_body_mass_kg,resting_heart_rate,vo2_max,steps,active_calories,resting_calories,total_calories,sleep_minutes").eq("user_id", userId).order("measured_on").order("updated_at"),
     supabase.from("body_measurements").select("measured_on,waist_cm,chest_cm,arm_cm,thigh_cm,hip_cm").eq("user_id", userId).order("measured_on"),
-    supabase.from("planned_sessions").select("scheduled_date,kind,status,strength_sessions(status),cardio_sessions(id)").eq("user_id", userId).order("scheduled_date"),
+    supabase.from("planned_sessions").select("scheduled_date,kind,status,strength_sessions(status),cardio_sessions(id)").or("external_source.is.null,external_source.neq.strava", { referencedTable: "cardio_sessions" }).eq("user_id", userId).order("scheduled_date"),
   ]);
   const failure = [strengthResult.error, cardioResult.error, healthResult.error, measurementResult.error, plannedResult.error].find(Boolean);
   if (failure) throw new Error("Could not build Google Sheets projections.");
