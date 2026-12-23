@@ -7,14 +7,14 @@ import { SectionHeading } from "@/components/section-heading";
 import { SubmitButton } from "@/components/submit-button";
 import { createClient } from "@/lib/supabase/server";
 
-type CardioSession = { id: string; kind: CardioKind; workout_type: RunningType | null; performed_at: string; duration_seconds: number; distance_km: number | null; average_pace_seconds: number | null; average_heart_rate: number | null; rpe: number | null };
+type CardioSession = { id: string; kind: CardioKind; workout_type: RunningType | null; performed_at: string; duration_seconds: number; distance_km: number | null; average_pace_seconds: number | null; average_heart_rate: number | null; rpe: number | null; strava_url: string | null };
 type Planned = { id: string; kind: CardioKind; title: string; scheduled_date: string; target_duration_minutes: number | null; target_distance_km: number | null; target_pace_min_seconds: number | null; target_pace_max_seconds: number | null; target_rpe_min: number | null; target_rpe_max: number | null; target_talk_test: string | null; notes: string | null };
 
 export default async function CardioPage({ searchParams }: { searchParams: Promise<{ planned?: string; guardado?: string }> }) {
   const query = await searchParams;
   const supabase = await createClient();
   const [{ data: historyData }, plannedResult] = await Promise.all([
-    supabase.from("cardio_sessions").select("id,kind,workout_type,performed_at,duration_seconds,distance_km,average_pace_seconds,average_heart_rate,rpe").order("performed_at", { ascending: false }).limit(30),
+    supabase.from("cardio_sessions").select("id,kind,workout_type,performed_at,duration_seconds,distance_km,average_pace_seconds,average_heart_rate,rpe,strava_url").order("performed_at", { ascending: false }).limit(30),
     query.planned ? supabase.from("planned_sessions").select("id,kind,title,scheduled_date,target_duration_minutes,target_distance_km,target_pace_min_seconds,target_pace_max_seconds,target_rpe_min,target_rpe_max,target_talk_test,notes").eq("id", query.planned).eq("status", "planned").maybeSingle() : Promise.resolve({ data: null }),
   ]);
   const history = (historyData ?? []) as CardioSession[];
@@ -45,7 +45,7 @@ export default async function CardioPage({ searchParams }: { searchParams: Promi
       </form>
       <p className="mx-2 mt-3 text-sm leading-5 text-[var(--muted)]">Registra aquí sesiones deportivas intencionales. La actividad cotidiana no se contabiliza automáticamente como cardio.</p>
 
-      <section className="mt-10"><p className="eyebrow mb-4">Histórico reciente</p>{history.length ? <div className="space-y-3">{history.map((session) => <article className="card flex items-center justify-between gap-4 p-5" key={session.id}><div><p className="font-medium">{cardioKindLabels[session.kind]}{session.workout_type ? ` · ${runningTypeLabels[session.workout_type]}` : ""}</p><p className="mt-1 text-sm text-[var(--muted)]">{new Intl.DateTimeFormat("es-ES", { day: "numeric", month: "short", year: "numeric" }).format(new Date(session.performed_at))} · {formatDuration(session.duration_seconds)}</p></div><div className="text-right"><p className="font-medium">{session.distance_km ? `${session.distance_km} km` : formatDuration(session.duration_seconds)}</p><p className="mt-1 text-sm text-[var(--muted)]">{session.kind === "running" ? formatPace(session.average_pace_seconds) : session.rpe !== null ? `RPE ${session.rpe}` : ""}</p></div></article>)}</div> : <div className="card p-6 text-sm text-[var(--muted)]">Aún no hay sesiones de cardio.</div>}</section>
+      <section className="mt-10"><p className="eyebrow mb-4">Histórico reciente</p>{history.length ? <div className="space-y-3">{history.map((session) => <article className="card flex items-center justify-between gap-4 p-5" key={session.id}><div><p className="font-medium">{cardioKindLabels[session.kind]}{session.workout_type ? ` · ${runningTypeLabels[session.workout_type]}` : ""}</p><p className="mt-1 text-sm text-[var(--muted)]">{new Intl.DateTimeFormat("es-ES", { day: "numeric", month: "short", year: "numeric" }).format(new Date(session.performed_at))} · {formatDuration(session.duration_seconds)}</p>{session.strava_url ? <a className="-mb-2 inline-flex min-h-11 items-center text-sm text-[#fc5200] underline underline-offset-4" href={session.strava_url} rel="noreferrer" target="_blank">Ver en Strava</a> : null}</div><div className="text-right"><p className="font-medium">{session.distance_km ? `${session.distance_km} km` : formatDuration(session.duration_seconds)}</p><p className="mt-1 text-sm text-[var(--muted)]">{session.kind === "running" ? formatPace(session.average_pace_seconds) : session.rpe !== null ? `RPE ${session.rpe}` : ""}</p></div></article>)}</div> : <div className="card p-6 text-sm text-[var(--muted)]">Aún no hay sesiones de cardio.</div>}</section>
     </main>
   );
 }
