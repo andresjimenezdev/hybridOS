@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
 import { SectionHeading } from "@/components/section-heading";
+import { formatNumber } from "@/lib/training";
 import { createClient } from "@/lib/supabase/server";
 
 type CompletedSet = {
@@ -40,18 +41,18 @@ export default async function StrengthSummaryPage({ params }: { params: Promise<
   const painCount = logs.filter((log) => log.has_pain).length;
 
   return (
-    <main className="mx-auto max-w-2xl">
-      <SectionHeading eyebrow="Entrenamiento completado" title={session.name} />
-      <section className="card p-6 sm:p-8">
+    <main>
+      <SectionHeading eyebrow="Entreno completado" title={session.name} />
+      <section>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Metric label="Duración" value={`${session.duration_minutes ?? 0} min`} />
           <Metric label="Series" value={String(completedSets.length)} />
           <Metric label="Repeticiones" value={String(totalReps)} />
           <Metric label="Volumen" value={`${Math.round(volume).toLocaleString("es-ES")} kg`} />
         </div>
-        <div className="mt-7 border-t border-[var(--line)] pt-6">
+        <div className="card mt-3 p-5">
           <p className="eyebrow">Cómo ha ido</p>
-          <p className="mt-2 text-lg font-semibold">{averageFeeling === null ? "Sin valoración" : `${averageFeeling.toFixed(1)} / 10`}</p>
+          <p className="mt-2 text-lg font-medium">{averageFeeling === null ? "Sin valoración" : `${formatNumber(averageFeeling, 1)} de 10`}</p>
           <p className={`mt-1 text-sm ${painCount ? "text-[var(--warning)]" : "text-[var(--muted)]"}`}>{painCount ? `Molestia registrada en ${painCount} ${painCount === 1 ? "ejercicio" : "ejercicios"}.` : "Sin molestias registradas."}</p>
         </div>
       </section>
@@ -59,7 +60,7 @@ export default async function StrengthSummaryPage({ params }: { params: Promise<
       <section className="mt-5 card divide-y divide-[var(--line)]">
         {logs.map((log, index) => {
           const sets = log.strength_sets.filter((set) => set.completed);
-          return <div className="flex items-center justify-between gap-4 p-5" key={`${log.exercises?.name ?? "ejercicio"}-${index}`}><div><p className="font-medium">{log.exercises?.name ?? "Ejercicio"}</p><p className="mt-1 text-xs text-[var(--muted)]">{sets.map((set) => set.duration_seconds !== null ? `${set.duration_seconds} s` : `${set.weight_kg ?? "—"} kg × ${set.reps ?? "—"}`).join(" · ") || "Sin series completadas"}</p></div>{log.feeling ? <span className="text-sm text-[var(--muted)]">{log.feeling}/10</span> : null}</div>;
+          return <div className="flex items-center justify-between gap-4 p-5" key={`${log.exercises?.name ?? "ejercicio"}-${index}`}><div><p className="font-medium">{log.exercises?.name ?? "Ejercicio"}</p><p className="mt-1 text-sm text-[var(--muted)]">{sets.map((set) => set.duration_seconds !== null ? `${set.duration_seconds} s` : set.weight_kg === null ? `${set.reps ?? "—"} reps` : `${formatNumber(set.weight_kg)} kg × ${set.reps ?? "—"}`).join(" · ") || "Sin series completadas"}</p></div>{log.feeling ? <span className="text-sm text-[var(--muted)]">{log.feeling}/10</span> : null}</div>;
         })}
       </section>
 
@@ -69,5 +70,5 @@ export default async function StrengthSummaryPage({ params }: { params: Promise<
 }
 
 function Metric({ label, value }: { label: string; value: string }) {
-  return <div className="rounded-2xl bg-black/[0.035] p-4 dark:bg-white/[0.05]"><p className="eyebrow">{label}</p><p className="mt-2 text-xl font-semibold tabular-nums">{value}</p></div>;
+  return <div className="card p-4"><p className="eyebrow">{label}</p><p className="mt-1 text-[1.75rem] font-medium leading-8 tabular-nums">{value}</p></div>;
 }

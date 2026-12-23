@@ -59,6 +59,7 @@ export async function saveHealthMetrics(formData: FormData) {
   revalidatePath("/salud");
   revalidatePath("/progreso");
   after(async () => { await runOutboundSync(supabase, user.id, "health_metrics", saved.id); });
+  redirect("/salud");
 }
 
 export async function saveBodyMeasurements(formData: FormData) {
@@ -83,4 +84,5 @@ export async function saveBodyMeasurements(formData: FormData) {
   revalidatePath("/salud");
   revalidatePath("/progreso");
   after(async () => { await runOutboundSync(supabase, user.id, "body_measurements", saved.id); });
+  redirect("/salud");
 }

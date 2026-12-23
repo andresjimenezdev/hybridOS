@@ -1,19 +1,22 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { cancelStrengthSession, finishStrengthSession } from "@/app/(app)/entrenar/actions";
+import { Badge, Icon } from "@/components/icon";
+import { MuscleFigure } from "@/components/muscle-figure";
+import { formatNumber, suggestedSet, weightStep } from "@/lib/training";
 import { SaveQueue, type FlushResult, type SendResult } from "@/lib/save-queue";
 
 export type WorkoutSet = { id: string; set_number: number; weight_kg: number | null; reps: number | null; duration_seconds: number | null; rir: number | null; completed: boolean };
-export type PreviousPerformance = { date: string; weight: number | null; reps: number[] } | null;
 export type WorkoutExercise = {
-  id: string; exercise_id: string; name: string; position: number; target_sets: number | null;
+  id: string; exercise_id: string; name: string; muscle: string; equipment: string | null; position: number; target_sets: number | null;
   target_reps_min: number | null; target_reps_max: number | null; target_rir: number | null;
   target_duration_min_seconds: number | null; target_duration_max_seconds: number | null;
   target_rir_min: number | null; target_rir_max: number | null;
   rest_seconds: number | null; feeling: number | null; has_pain: boolean; notes: string | null;
-  completed: boolean; sets: WorkoutSet[]; previous: PreviousPerformance;
+  completed: boolean; sets: WorkoutSet[]; previous: Array<Omit<WorkoutSet, "id" | "rir">>; increase: number | null;
 };
 
 type SavePayload = Record<string, string | number | boolean | null>;
@@ -24,8 +27,8 @@ const SAVE_RETRY_MS = 8_000;
 const saveLabels: Record<SaveState, string> = {
   saved: "Guardado",
   saving: "Guardando…",
-  offline: "Sin conexión · guardado local",
-  error: "Error al guardar · guardado local",
+  offline: "Sin conexión · guardado en el móvil",
+  error: "Error al guardar · guardado en el móvil",
   invalid: "Hay un valor no válido",
 };
 
@@ -43,8 +46,7 @@ async function sendSave(payload: SavePayload): Promise<SendResult> {
   }
 }
 
-const repOptions = Array.from({ length: 51 }, (_, value) => value);
-const rirOptions = Array.from({ length: 21 }, (_, index) => index / 2);
+const rirOptions = [0, 1, 2, 3, 4, 5];
 
 function exerciseIsDone(exercise: WorkoutExercise) {
   return exercise.completed || (exercise.sets.length > 0 && exercise.sets.every((set) => set.completed));
@@ -54,15 +56,57 @@ function currentTime() {
   return Date.now();
 }
 
-export function WorkoutClient({ sessionId, sessionName, initialExercises }: { sessionId: string; sessionName: string; initialExercises: WorkoutExercise[] }) {
+function targetText(exercise: WorkoutExercise) {
+  const range = (min: number | null, max: number | null) => max !== null && max !== min ? `${formatNumber(min)}–${formatNumber(max)}` : formatNumber(min);
+  const amount = exercise.target_duration_min_seconds !== null ? `${range(exercise.target_duration_min_seconds, exercise.target_duration_max_seconds)} s` : range(exercise.target_reps_min, exercise.target_reps_max);
+  const rir = exercise.target_rir_min !== null ? range(exercise.target_rir_min, exercise.target_rir_max) : exercise.target_rir !== null ? formatNumber(exercise.target_rir) : null;
+  return `${exercise.target_sets ?? exercise.sets.length} × ${amount}${rir ? ` · RIR ${rir}` : ""}`;
+}
+
+function previousText(sets: WorkoutExercise["previous"]) {
+  if (sets.some((set) => set.duration_seconds !== null)) return `${sets.map((set) => set.duration_seconds ?? "—").join(", ")} s`;
+  const weights = new Set(sets.map((set) => set.weight_kg));
+  if (weights.size > 1) return sets.map((set) => `${formatNumber(set.weight_kg)}×${set.reps ?? "—"}`).join(", ");
+  const reps = sets.map((set) => set.reps ?? "—").join(", ");
+  return sets[0].weight_kg === null ? `${reps} reps` : `${formatNumber(sets[0].weight_kg)} kg · ${reps}`;
+}
+
+function Stepper({ label, unit, value, step, decimal, onChange }: { label: string; unit: string; value: number | null; step: number; decimal?: boolean; onChange: (value: number | null) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const text = draft ?? (value === null ? "" : String(value).replace(".", ","));
+  const change = (delta: number) => { setDraft(null); onChange(Math.max(0, Math.round(((value ?? 0) + delta) * 100) / 100)); };
+  const button = "grid h-15 w-15 shrink-0 place-items-center rounded-[1.25rem] bg-[var(--raised)] active:bg-[#5a5a5a]";
+  return (
+    <div className="flex items-center justify-between">
+      <button aria-label={`Bajar ${label}`} className={button} onClick={() => change(-step)} type="button"><Icon name="minus" size={24} /></button>
+      <label className="flex min-w-0 items-baseline justify-center gap-1.5">
+        <input aria-label={label} className="min-w-0 rounded-xl bg-transparent text-center !text-[2.75rem] font-medium leading-[3.25rem] tabular-nums outline-none focus:bg-[var(--raised)]" inputMode={decimal ? "decimal" : "numeric"} onBlur={() => setDraft(null)}
+          onChange={(event) => {
+            const typed = event.target.value.replace(decimal ? /[^\d.,]/g : /\D/g, "");
+            const parsed = Number(typed.replace(",", "."));
+            setDraft(typed);
+            if (!Number.isNaN(parsed)) onChange(typed === "" ? null : parsed);
+          }}
+          onFocus={(event) => event.target.select()} placeholder="—" style={{ width: `${Math.max(1, text.length) + 0.6}ch` }} type="text" value={text} />
+        <span className="text-[1.0625rem] text-[#b8b8b8]">{unit}</span>
+      </label>
+      <button aria-label={`Subir ${label}`} className={button} onClick={() => change(step)} type="button"><Icon name="plus" size={24} /></button>
+    </div>
+  );
+}
+
+export function WorkoutClient({ sessionId, sessionName, initialExercises, notice }: { sessionId: string; sessionName: string; initialExercises: WorkoutExercise[]; notice?: ReactNode }) {
   const router = useRouter();
   const storageKey = `hybridos:strength:${sessionId}`;
   const restStorageKey = `${storageKey}:rest-ends-at`;
   const [exercises, setExercises] = useState(initialExercises);
-  const [activeIndex, setActiveIndex] = useState(() => Math.max(0, initialExercises.findIndex((item) => !item.completed)));
+  const [activeIndex, setActiveIndex] = useState(() => Math.max(0, initialExercises.findIndex((item) => !exerciseIsDone(item))));
   const [saveState, setSaveState] = useState<SaveState>("saved");
   const [invalidKeys, setInvalidKeys] = useState<string[]>([]);
   const [finishError, setFinishError] = useState<string | null>(null);
+  const [selectedSetId, setSelectedSetId] = useState<string | null>(null);
+  const [showList, setShowList] = useState(false);
+  const [restTotal, setRestTotal] = useState(0);
   const [showCompletion, setShowCompletion] = useState(false);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
@@ -97,14 +141,19 @@ export function WorkoutClient({ sessionId, sessionName, initialExercises }: { se
     const draft = localStorage.getItem(storageKey);
     if (draft) {
       try {
-        const parsed = JSON.parse(draft) as WorkoutExercise[];
+        // A draft only owns what the user typed; targets and history come from the server.
+        const drafts = new Map((JSON.parse(draft) as WorkoutExercise[]).map((exercise) => [exercise.id, exercise]));
+        const parsed = loadedExercises.current.map((exercise) => {
+          const { feeling, has_pain, notes, completed, sets } = drafts.get(exercise.id) ?? exercise;
+          return { ...exercise, feeling, has_pain, notes, completed, sets };
+        });
         parsed.forEach((exercise) => {
           queue.current.set(`exercise:${exercise.id}`, { entity: "exercise", id: exercise.id, feeling: exercise.feeling, has_pain: exercise.has_pain, notes: exercise.notes, completed: exercise.completed });
           exercise.sets.forEach((set) => queue.current.set(`set:${set.id}`, { entity: "set", id: set.id, weight_kg: set.weight_kg, reps: set.reps, duration_seconds: set.duration_seconds, rir: set.rir, completed: set.completed }));
         });
         const frame = requestAnimationFrame(() => {
           setExercises(parsed);
-          setActiveIndex(Math.max(0, parsed.findIndex((item) => !item.completed)));
+          setActiveIndex(Math.max(0, parsed.findIndex((item) => !exerciseIsDone(item))));
           void flush();
         });
         return () => cancelAnimationFrame(frame);
@@ -169,9 +218,15 @@ export function WorkoutClient({ sessionId, sessionName, initialExercises }: { se
     };
   }, [restEndsAt, restStorageKey]);
 
+  useEffect(() => {
+    if (!showList) return;
+    const close = (event: KeyboardEvent) => { if (event.key === "Escape") setShowList(false); };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [showList]);
+
   const current = exercises[activeIndex];
   const completedExerciseCount = useMemo(() => exercises.filter(exerciseIsDone).length, [exercises]);
-  const progress = Math.round((completedExerciseCount / Math.max(1, exercises.length)) * 100);
   if (!current) return <p>No hay ejercicios en esta sesión.</p>;
 
   function invalidMessage(keys: string[]) {
@@ -196,6 +251,7 @@ export function WorkoutClient({ sessionId, sessionName, initialExercises }: { se
     const endsAt = currentTime() + seconds * 1000;
     setRestEndsAt(endsAt);
     setRestRemaining(seconds);
+    setRestTotal(seconds);
     localStorage.setItem(restStorageKey, String(endsAt));
   }
 
@@ -204,6 +260,7 @@ export function WorkoutClient({ sessionId, sessionName, initialExercises }: { se
     const endsAt = Math.max(restEndsAt ?? now, now) + seconds * 1000;
     setRestEndsAt(endsAt);
     setRestRemaining(Math.max(0, Math.ceil((endsAt - now) / 1000)));
+    setRestTotal((total) => Math.max(total, Math.ceil((endsAt - now) / 1000)));
     localStorage.setItem(restStorageKey, String(endsAt));
   }
 
@@ -219,16 +276,48 @@ export function WorkoutClient({ sessionId, sessionName, initialExercises }: { se
     scheduleSave(`exercise:${current.id}`, { entity: "exercise", id: current.id, feeling: updated.feeling, has_pain: updated.has_pain, notes: updated.notes, completed: updated.completed });
   }
 
-  function goNext() {
-    updateExercise({ completed: true });
-    if (activeIndex < exercises.length - 1) setActiveIndex(activeIndex + 1);
+  const timed = current.target_duration_min_seconds !== null;
+  const pendingSet = current.sets.find((set) => !set.completed);
+  const activeSet = current.sets.find((set) => set.id === selectedSetId) ?? pendingSet;
+  const nextIndex = [...exercises.keys()].map((offset) => (activeIndex + 1 + offset) % exercises.length).find((index) => index !== activeIndex && !exerciseIsDone(exercises[index]));
+  const pendingSets = exercises.reduce((sum, exercise) => sum + exercise.sets.filter((set) => !set.completed).length, 0);
+
+  /** What a set shows: its own values, or a proposal that is only stored once accepted. */
+  function shown(set: WorkoutSet) {
+    if (set.completed) return set;
+    const doneToday = current.sets.filter((item) => item.completed && item.set_number < set.set_number).at(-1);
+    const proposal = doneToday ? { weight: doneToday.weight_kg, reps: doneToday.reps }
+      : suggestedSet({ previous: current.previous, index: set.set_number - 1, increase: current.increase, repsMin: current.target_reps_min });
+    const previousSeconds = (current.previous[set.set_number - 1] ?? current.previous.at(-1))?.duration_seconds;
+    return {
+      ...set, weight_kg: set.weight_kg ?? proposal.weight,
+      reps: timed ? set.reps : set.reps ?? proposal.reps,
+      duration_seconds: timed ? set.duration_seconds ?? doneToday?.duration_seconds ?? previousSeconds ?? current.target_duration_min_seconds : set.duration_seconds,
+      rir: set.rir ?? current.target_rir_min ?? current.target_rir,
+    };
+  }
+
+  function completeSet(set: WorkoutSet) {
+    const { weight_kg, reps, duration_seconds, rir } = shown(set);
+    updateSet(set.id, { weight_kg, reps, duration_seconds, rir, completed: true });
+    setSelectedSetId(null);
+  }
+
+  function goTo(index: number) {
+    if (current.sets.length && current.sets.every((set) => set.completed) && !current.completed) updateExercise({ completed: true });
+    setActiveIndex(index);
+    setSelectedSetId(null);
+    setShowList(false);
+    window.scrollTo({ top: 0 });
   }
 
   async function finish() {
     if (finishRequested.current) return;
     finishRequested.current = true;
     setFinishError(null);
-    updateExercise({ completed: true });
+    setShowList(false);
+    stopRest();
+    if (exerciseIsDone(current)) updateExercise({ completed: true });
     const { status } = await flush();
     if (status !== "saved") {
       finishRequested.current = false;
@@ -267,54 +356,92 @@ export function WorkoutClient({ sessionId, sessionName, initialExercises }: { se
     });
   }
 
+  const values = activeSet ? shown(activeSet) : null;
+  const rirChoices = values?.rir != null && !rirOptions.includes(values.rir) ? [...rirOptions, values.rir].sort((a, b) => a - b) : rirOptions;
+  const setText = (set: WorkoutSet) => timed ? `${set.duration_seconds ?? "—"} s${set.weight_kg ? ` · ${formatNumber(set.weight_kg)} kg` : ""}` : `${set.weight_kg === null ? "" : `${formatNumber(set.weight_kg)} kg × `}${set.reps ?? "—"}${set.weight_kg === null ? " reps" : ""}`;
+  const finishDisabled = finishing || saveState === "offline";
+  const alerts = [invalidKeys.length ? invalidMessage(invalidKeys) : null, finishError, cancelError].filter((message) => message !== null);
+
   return (
-    <main className="mx-auto max-w-2xl">
-      {showCompletion ? <div className="completion-overlay" role="status"><div className="completion-mark" aria-hidden="true">✓</div><p className="mt-6 text-2xl font-semibold">Entrenamiento completado</p><p className="mt-2 text-sm text-white/65">Guardando tu progreso…</p></div> : null}
-      {showCancelConfirm ? <div aria-labelledby="cancel-workout-title" aria-modal="true" className="fixed inset-0 z-[70] grid place-items-end bg-black/55 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] backdrop-blur-sm sm:place-items-center" role="dialog"><div className="w-full max-w-md rounded-[2rem] bg-[var(--surface)] p-6 shadow-2xl"><p className="eyebrow">Sesión en curso</p><h2 className="mt-2 text-2xl font-semibold tracking-[-0.04em]" id="cancel-workout-title">¿Cancelar entrenamiento?</h2><p className="mt-3 text-sm leading-6 text-[var(--muted)]">Se descartarán las series de esta sesión. Si formaba parte de tu planificación, volverá a aparecer como pendiente.</p><div className="mt-6 grid gap-2"><button autoFocus className="primary-button" disabled={cancelling} onClick={() => setShowCancelConfirm(false)} type="button">Seguir entrenando</button><button className="secondary-button border-[color:var(--danger)]/30 text-[var(--danger)]" disabled={cancelling} onClick={cancel} type="button">{cancelling ? "Cancelando…" : "Sí, cancelar sesión"}</button></div></div></div> : null}
-      <div className="mb-6 flex items-center justify-between"><div><p className="eyebrow">{sessionName}</p><p className="mt-2 text-xs text-[var(--muted)]">Ejercicio {activeIndex + 1} de {exercises.length}</p></div><span className={`text-xs ${saveState === "saved" || saveState === "saving" ? "text-[var(--muted)]" : "text-[var(--warning)]"}`}>{saveLabels[saveState]}</span></div>
-      <div className="mb-8 h-1 overflow-hidden rounded-full bg-[var(--line)]"><div className="h-full rounded-full bg-[var(--foreground)] transition-all" style={{ width: `${progress}%` }} /></div>
-      <section aria-label="Resumen del entrenamiento" className="card mb-5 p-4">
-        <div className="mb-3 flex items-center justify-between"><p className="eyebrow">Entrenamiento</p><p className="text-xs font-medium text-[var(--muted)]">{completedExerciseCount}/{exercises.length}</p></div>
-        <ol className="space-y-1">
-          {exercises.map((exercise, index) => {
-            const done = exerciseIsDone(exercise);
-            const active = index === activeIndex;
-            return <li key={exercise.id}><button aria-current={active ? "step" : undefined} className={`flex min-h-10 w-full items-center gap-3 rounded-xl px-3 text-left text-sm transition-colors ${active ? "bg-[var(--foreground)] text-[var(--background)]" : done ? "text-[var(--success)]" : "text-[var(--muted)]"}`} onClick={() => setActiveIndex(index)} type="button"><span aria-hidden="true" className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border text-[0.65rem] ${done ? "border-[var(--success)] bg-[var(--success)] text-white" : active ? "border-current" : "border-[var(--line)]"}`}>{done ? "✓" : index + 1}</span><span className={done && !active ? "line-through decoration-1 opacity-70" : ""}>{exercise.name}</span></button></li>;
-          })}
-        </ol>
-      </section>
-      {restRemaining > 0 ? <aside aria-live="polite" className="card mb-5 flex items-center justify-between p-4"><div><p className="eyebrow">Descanso</p><p className="mt-1 text-2xl font-semibold tabular-nums">{Math.floor(restRemaining / 60)}:{String(restRemaining % 60).padStart(2, "0")}</p></div><div className="flex gap-2"><button className="secondary-button min-h-11 px-4" onClick={() => addRestTime(30)} type="button">+30 s</button><button className="min-h-11 px-3 text-sm text-[var(--muted)]" onClick={stopRest} type="button">Omitir</button></div></aside> : current.rest_seconds ? <button className="mb-5 min-h-11 text-sm font-medium text-[var(--muted)]" onClick={() => startRest()} type="button">Iniciar descanso · {current.rest_seconds} s</button> : null}
-      <section className="card overflow-hidden">
-        <div className="p-6 sm:p-8"><h1 className="text-3xl font-semibold tracking-[-0.045em]">{current.name}</h1><div className="mt-5 grid grid-cols-2 gap-3"><div className="rounded-2xl bg-black/[0.035] p-4 dark:bg-white/[0.05]"><p className="eyebrow">Hoy · objetivo</p><p className="mt-2 text-lg font-semibold">{current.target_sets} × {current.target_duration_min_seconds !== null ? `${current.target_duration_min_seconds}–${current.target_duration_max_seconds} s` : `${current.target_reps_min}–${current.target_reps_max}`}</p><p className="mt-1 text-sm text-[var(--muted)]">RIR {current.target_rir_min !== null ? `${current.target_rir_min}–${current.target_rir_max}` : current.target_rir ?? "—"}</p></div><div className="rounded-2xl border border-[var(--line)] bg-black/[0.035] p-4 dark:bg-white/[0.05]"><p className="eyebrow">Última vez</p>{current.previous ? <><p className="mt-2 text-lg font-semibold">{current.previous.weight ?? "—"} kg</p><p className="mt-1 text-sm font-medium text-[var(--muted)]">{current.previous.reps.join(" · ") || "Sin reps"}</p></> : <p className="mt-2 text-sm text-[var(--muted)]">Sin registro</p>}</div></div></div>
-        <div className="border-t border-[var(--line)] px-3 py-4 sm:p-6">
-          <div className="mb-2 grid grid-cols-[1.5rem_minmax(0,1.15fr)_minmax(0,0.9fr)_minmax(0,0.8fr)_2.75rem] gap-1.5 px-0.5 text-center text-[0.6rem] font-semibold uppercase tracking-wider text-[var(--muted)] sm:gap-2 sm:text-[0.65rem]"><span>#</span><span>kg</span><span>{current.target_duration_min_seconds !== null ? "seg" : "reps"}</span><span>RIR</span><span>✓</span></div>
-          {current.sets.map((set) => (
-            <div className={`grid grid-cols-[1.5rem_minmax(0,1.15fr)_minmax(0,0.9fr)_minmax(0,0.8fr)_2.75rem] items-center gap-1.5 rounded-xl py-1.5 transition-colors duration-300 sm:gap-2 ${set.completed ? "completed-set-row bg-[color:var(--success)]/10" : ""}`} key={set.id}>
-              <span className="text-center text-sm text-[var(--muted)]">{set.set_number}</span>
-              <input aria-label={`Peso en kilogramos, serie ${set.set_number}`} className="h-12 min-w-0 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-2 text-center text-base font-semibold outline-none focus:border-[var(--accent)]" inputMode="decimal" min="0" onChange={(event) => updateSet(set.id, { weight_kg: event.target.value === "" ? null : Number(event.target.value) })} placeholder="0" step="0.5" type="number" value={set.weight_kg ?? ""} />
-              {current.target_duration_min_seconds !== null ? (
-                <input aria-label={`Segundos serie ${set.set_number}`} className="h-12 min-w-0 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-1 text-center text-base font-semibold outline-none focus:border-[var(--accent)]" inputMode="numeric" min="0" onChange={(event) => updateSet(set.id, { duration_seconds: event.target.value === "" ? null : Number(event.target.value) })} placeholder="0" type="number" value={set.duration_seconds ?? ""} />
-              ) : (
-                <select aria-label={`Repeticiones serie ${set.set_number}`} className="h-12 min-w-0 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-1 text-center text-base font-semibold outline-none focus:border-[var(--accent)]" onChange={(event) => updateSet(set.id, { reps: event.target.value === "" ? null : Number(event.target.value) })} value={set.reps ?? ""}>
-                  <option value="">—</option>
-                  {repOptions.map((value) => <option key={value} value={value}>{value}</option>)}
-                </select>
-              )}
-              <select aria-label={`RIR serie ${set.set_number}`} className="h-12 min-w-0 rounded-xl border border-[var(--line)] bg-[var(--surface)] px-0.5 text-center text-base font-semibold outline-none focus:border-[var(--accent)]" onChange={(event) => updateSet(set.id, { rir: event.target.value === "" ? null : Number(event.target.value) })} value={set.rir ?? ""}>
-                <option value="">—</option>
-                {rirOptions.map((value) => <option key={value} value={value}>{value}</option>)}
-              </select>
-              <button aria-label={`Completar serie ${set.set_number}`} className={`h-12 rounded-xl border text-lg transition-all duration-300 ${set.completed ? "completed-set-check border-[var(--success)] bg-[var(--success)] text-white" : "border-[var(--line)]"}`} onClick={() => updateSet(set.id, { completed: !set.completed })} type="button">✓</button>
-            </div>
-          ))}
+    <main className="-mt-6 pb-32">
+      {showCompletion ? <div className="completion-overlay" role="status"><div className="completion-mark" aria-hidden="true">✓</div><p className="mt-12 text-2xl font-medium">Entreno completado</p></div> : null}
+
+      {showList ? (
+        <div aria-labelledby="workout-list-title" aria-modal="true" className="fixed inset-0 z-[60] flex flex-col justify-end bg-black/60" onClick={(event) => { if (event.target === event.currentTarget) setShowList(false); }} role="dialog">
+          <div className="mx-auto max-h-[88dvh] w-full max-w-2xl overflow-y-auto rounded-t-[2.25rem] bg-[var(--background)] px-6 pb-[calc(env(safe-area-inset-bottom)+1.25rem)] pt-5">
+            <div className="mb-4 flex items-center justify-between"><div><h2 className="page-title" id="workout-list-title">{sessionName}</h2><p className="mt-1 text-[0.9375rem] text-[var(--muted)]">{completedExerciseCount} de {exercises.length} ejercicios</p></div><button aria-label="Cerrar" autoFocus className="icon-button" onClick={() => setShowList(false)} type="button"><Icon name="close" size={20} /></button></div>
+            <ol className="space-y-2">
+              {exercises.map((exercise, index) => {
+                const active = index === activeIndex;
+                return <li key={exercise.id}><button aria-current={active ? "step" : undefined} className={`row-pill w-full text-left ${active ? "border-white bg-white text-black" : ""}`} onClick={() => goTo(index)} type="button"><span className="min-w-0">{exercise.name}</span><span className={`ml-auto shrink-0 text-sm ${active ? "text-[#555]" : "text-[var(--muted)]"}`}>{exercise.sets.filter((set) => set.completed).length} de {exercise.sets.length}</span>{exerciseIsDone(exercise) ? <Badge name="check" size={24} /> : null}</button></li>;
+              })}
+            </ol>
+            <button className="primary-button mt-6 w-full" disabled={finishDisabled} onClick={() => void finish()} type="button">Terminar entreno</button>
+            {pendingSets ? <p className="mt-2 text-center text-sm text-[var(--muted)]">{pendingSets === 1 ? "Queda 1 serie" : `Quedan ${pendingSets} series`} sin completar</p> : null}
+            <button className="mt-2 min-h-12 w-full text-[var(--danger)]" disabled={finishing || cancelling} onClick={() => { setShowList(false); setShowCancelConfirm(true); }} type="button">Cancelar entreno</button>
+          </div>
         </div>
-        <div className="space-y-5 border-t border-[var(--line)] p-6"><label className="block text-sm font-medium">Sensaciones <span className="text-[var(--muted)]">1–10</span><input className="field mt-2" inputMode="numeric" max="10" min="1" onChange={(event) => updateExercise({ feeling: event.target.value === "" ? null : Number(event.target.value) })} type="number" value={current.feeling ?? ""} /></label><div><p className="text-sm font-medium">Molestia</p><div className="mt-2 grid grid-cols-2 gap-2"><button className={`secondary-button ${!current.has_pain ? "border-[var(--foreground)]" : ""}`} onClick={() => updateExercise({ has_pain: false })} type="button">No</button><button className={`secondary-button ${current.has_pain ? "border-[var(--danger)] text-[var(--danger)]" : ""}`} onClick={() => updateExercise({ has_pain: true })} type="button">Sí</button></div></div><label className="block text-sm font-medium">Notas<textarea className="field mt-2 min-h-24 resize-y" onChange={(event) => updateExercise({ notes: event.target.value })} value={current.notes ?? ""} /></label></div>
-      </section>
-      {invalidKeys.length ? <p className="mt-4 rounded-2xl bg-[color:var(--warning)]/10 p-4 text-sm text-[var(--warning)]" role="alert">{invalidMessage(invalidKeys)}</p> : null}
-      {finishError ? <p className="mt-4 rounded-2xl bg-[color:var(--danger)]/10 p-4 text-sm text-[var(--danger)]" role="alert">{finishError}</p> : null}
-      {cancelError ? <p className="mt-4 rounded-2xl bg-[color:var(--danger)]/10 p-4 text-sm text-[var(--danger)]" role="alert">{cancelError}</p> : null}
-      <div className="mt-5 flex gap-3">{activeIndex > 0 ? <button className="secondary-button flex-1" onClick={() => setActiveIndex(activeIndex - 1)} type="button">Anterior</button> : null}{activeIndex < exercises.length - 1 ? <button className="primary-button flex-1" onClick={goNext} type="button">Siguiente</button> : <button className="primary-button flex-1" disabled={finishing || saveState === "offline"} onClick={() => void finish()} type="button">{finishing ? "Terminando…" : "Terminar entrenamiento"}</button>}</div>
-      <button className="mt-5 min-h-12 w-full rounded-2xl text-sm font-medium text-[var(--danger)] transition-colors hover:bg-[color:var(--danger)]/5" disabled={finishing || cancelling} onClick={() => setShowCancelConfirm(true)} type="button">Cancelar entrenamiento</button>
+      ) : null}
+
+      {showCancelConfirm ? <div aria-labelledby="cancel-workout-title" aria-modal="true" className="fixed inset-0 z-[70] grid place-items-end bg-black/60 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:place-items-center" role="dialog"><div className="card w-full max-w-md p-6"><h2 className="page-title" id="cancel-workout-title">¿Cancelar entreno?</h2><p className="mt-2 leading-6 text-[#b8b8b8]">Se descartarán las series de esta sesión. Si formaba parte de tu planificación, volverá a aparecer como pendiente.</p><div className="mt-6 grid gap-2"><button autoFocus className="primary-button" disabled={cancelling} onClick={() => setShowCancelConfirm(false)} type="button">Seguir entrenando</button><button className="secondary-button text-[var(--danger)]" disabled={cancelling} onClick={cancel} type="button">{cancelling ? "Cancelando…" : "Sí, cancelar sesión"}</button></div></div></div> : null}
+
+      <header className="topbar full-bleed mb-6">
+        <div className="mx-auto max-w-2xl">
+          <div className="flex items-center justify-between gap-3">
+            <Link aria-label="Salir sin terminar" className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-[#2a2a2a] text-[#c4c4c4]" href="/hoy"><Icon name="close" /></Link>
+            <div className="min-w-0 text-center"><p className="truncate text-[0.9375rem] text-[#b8b8b8]">{sessionName}</p><p className={`text-[0.8125rem] leading-4 ${saveState === "saved" ? "text-[var(--success)]" : saveState === "saving" ? "text-[var(--muted)]" : "text-[var(--warning)]"}`} role="status">{saveLabels[saveState]}</p></div>
+            <button aria-label="Ver todos los ejercicios" className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-[#2a2a2a] text-[#c4c4c4]" onClick={() => setShowList(true)} type="button"><Icon name="list" /></button>
+          </div>
+          <div aria-label={`Ejercicio ${activeIndex + 1} de ${exercises.length}`} className="mt-3 flex gap-1.5" role="img">{exercises.map((exercise, index) => <span className={`h-1 flex-1 rounded-full ${index === activeIndex ? "bg-white" : exerciseIsDone(exercise) ? "bg-[var(--success)]" : "bg-[#3a3a3a]"}`} key={exercise.id} />)}</div>
+        </div>
+      </header>
+
+      {notice}
+      {alerts.map((message) => <p className="card mb-4 p-4 text-[0.9375rem] leading-6 text-[var(--warning)]" key={message} role="alert">{message}</p>)}
+
+      <div className="flex items-center gap-3.5"><div className="min-w-0 flex-1"><h1 className="page-title">{current.name}</h1><p className="mt-1.5 text-[0.9375rem] text-[var(--muted)]">{targetText(current)}</p></div><MuscleFigure muscle={current.muscle} size={76} /></div>
+      <p className="mt-3 flex items-center justify-between gap-3 text-[0.9375rem] text-[#c8c8c8]"><span>{current.previous.length ? `Última vez ${previousText(current.previous)}` : "Primera vez que lo registras"}</span>{current.increase ? <span className="flex shrink-0 items-center gap-1.5 text-[var(--success)]"><Badge name="up" /><span className="sr-only">Hoy sube </span>{formatNumber(current.increase)} kg</span> : null}</p>
+
+      <ol className="mt-4 space-y-2">
+        {current.sets.map((set) => set.id === activeSet?.id && values ? (
+          <li className="rounded-[1.75rem] bg-[var(--surface)] p-4" key={set.id}>
+            <p className="mb-3 text-center text-[0.9375rem] text-[#b8b8b8]">Serie {set.set_number} de {current.sets.length}</p>
+            <div className="space-y-3">
+              <Stepper decimal key={`${set.id}-weight`} label="Peso" onChange={(weight_kg) => updateSet(set.id, { weight_kg })} step={weightStep(current.equipment)} unit="kg" value={values.weight_kg} />
+              {timed ? <Stepper key={`${set.id}-seconds`} label="Segundos" onChange={(duration_seconds) => updateSet(set.id, { duration_seconds })} step={5} unit="s" value={values.duration_seconds} />
+                : <Stepper key={`${set.id}-reps`} label="Repeticiones" onChange={(reps) => updateSet(set.id, { reps })} step={1} unit="reps" value={values.reps} />}
+              <div aria-label="Repeticiones en reserva" className="flex items-center gap-1.5" role="group"><span className="mr-auto text-[0.9375rem] text-[#b8b8b8]">RIR</span>{rirChoices.map((value) => <button aria-label={`RIR ${formatNumber(value)}`} aria-pressed={values.rir === value} className={`h-11 min-w-0 flex-1 rounded-[0.9375rem] sm:max-w-14 ${values.rir === value ? "bg-white text-black" : "bg-[var(--raised)]"}`} key={value} onClick={() => updateSet(set.id, { rir: value })} type="button">{formatNumber(value)}</button>)}</div>
+            </div>
+            {set.completed ? <button className="mt-2 min-h-11 w-full text-[0.9375rem] text-[#c8c8c8]" onClick={() => updateSet(set.id, { completed: false })} type="button">Marcar como no hecha</button> : null}
+          </li>
+        ) : (
+          <li key={set.id}><button aria-label={`Editar serie ${set.set_number}: ${setText(shown(set))}${set.completed ? ", hecha" : ""}`} className={`row-pill w-full gap-3.5 ${set.completed ? "completed-set-row" : "text-[var(--muted)]"}`} onClick={() => setSelectedSetId(set.id)} type="button"><span className="text-[var(--muted)]">{set.set_number}</span><span>{setText(shown(set))}</span><span className="ml-auto text-sm text-[var(--muted)]">{shown(set).rir === null ? "" : `RIR ${formatNumber(shown(set).rir)}`}</span>{set.completed ? <span className="completed-set-check flex"><Badge name="check" size={24} /></span> : null}</button></li>
+        ))}
+      </ol>
+
+      <details className="mt-5" key={current.id} open={current.has_pain || undefined}>
+        <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between text-[var(--muted)] [&::-webkit-details-marker]:hidden"><span>Sensaciones y notas</span><Icon name="chevronDown" size={20} /></summary>
+        <div className="card mt-1 space-y-5 p-5">
+          <label className="block text-[0.9375rem]">Sensaciones, de 1 a 10<input className="field mt-2" inputMode="numeric" max="10" min="1" onChange={(event) => updateExercise({ feeling: event.target.value === "" ? null : Number(event.target.value) })} type="number" value={current.feeling ?? ""} /></label>
+          <div aria-label="Molestia" role="group"><p className="text-[0.9375rem]">¿Has notado molestias?</p><div className="mt-2 grid grid-cols-2 gap-2"><button aria-pressed={!current.has_pain} className={`secondary-button ${current.has_pain ? "" : "bg-white text-black"}`} onClick={() => updateExercise({ has_pain: false })} type="button">No</button><button aria-pressed={current.has_pain} className={`secondary-button ${current.has_pain ? "bg-[var(--danger)] text-black" : ""}`} onClick={() => updateExercise({ has_pain: true })} type="button">Sí</button></div></div>
+          <label className="block text-[0.9375rem]">Notas<textarea className="field mt-2 min-h-24 resize-y" onChange={(event) => updateExercise({ notes: event.target.value })} value={current.notes ?? ""} /></label>
+        </div>
+      </details>
+
+      <div className="bottom-action">
+        <div className="w-full max-w-[39rem]">
+          {restRemaining > 0 ? (
+            <div className="relative flex h-16 items-center gap-2 overflow-hidden rounded-[1.25rem] bg-[var(--surface)] pl-5 pr-2">
+              <span aria-hidden="true" className="absolute bottom-0 left-0 h-1 bg-white transition-[width] duration-1000 ease-linear" style={{ width: `${Math.min(100, (restRemaining / Math.max(restTotal, current.rest_seconds ?? 0, restRemaining)) * 100)}%` }} />
+              <span className="text-[0.9375rem] text-[#b8b8b8]">Descanso</span><span className="mr-auto text-[1.625rem] font-medium tabular-nums" role="timer">{Math.floor(restRemaining / 60)}:{String(restRemaining % 60).padStart(2, "0")}</span>
+              <button className="h-12 shrink-0 rounded-[0.9375rem] bg-[var(--raised)] px-3.5 text-[0.9375rem]" onClick={() => addRestTime(30)} type="button">+30 s</button><button className="h-12 shrink-0 rounded-[0.9375rem] bg-white px-3.5 text-[0.9375rem] text-black" onClick={stopRest} type="button">Seguir</button>
+            </div>
+          ) : activeSet && !activeSet.completed ? <button className="primary-button h-16 w-full" onClick={() => completeSet(activeSet)} type="button">Completar serie</button>
+            : activeSet ? <button className="primary-button h-16 w-full" onClick={() => setSelectedSetId(null)} type="button">Listo</button>
+              : nextIndex !== undefined ? <button className="primary-button h-16 w-full" onClick={() => goTo(nextIndex)} type="button"><span className="truncate">Siguiente: {exercises[nextIndex].name}</span></button>
+                : <button className="primary-button h-16 w-full" disabled={finishDisabled} onClick={() => void finish()} type="button">{finishing ? "Terminando…" : "Terminar entreno"}</button>}
+        </div>
+      </div>
     </main>
   );
 }

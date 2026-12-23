@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Icon } from "@/components/icon";
 
 const CHECK_INTERVAL_MS = 5 * 60 * 1000;
 
@@ -42,11 +43,11 @@ export function PlanSync() {
   }, [sync]);
 
   return (
-    <div className="flex items-center gap-3">
-      {message ? <span className="text-xs text-[var(--muted)]">{message}</span> : null}
-      <button className="min-h-11 text-xs font-medium" disabled={syncing} onClick={() => void sync(true)} type="button">
-        {syncing ? "Comprobando…" : "Sincronizar"}
+    <>
+      <button aria-label="Comprobar si hay cambios en el plan" className="-my-3 grid h-11 w-11 shrink-0 place-items-center text-[var(--muted)]" disabled={syncing} onClick={() => void sync(true)} type="button">
+        <span className={syncing ? "motion-safe:animate-spin" : ""}><Icon name="refresh" size={17} /></span>
       </button>
-    </div>
+      <span className="min-w-0 truncate" role="status">{message}</span>
+    </>
   );
 }
