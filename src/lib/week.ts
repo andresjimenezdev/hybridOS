@@ -43,19 +43,20 @@ export function exercisesOf(session: WeekPlan) {
 
 type StrengthRow = {
   id: string; status: string; started_at: string; planned_session_id: string | null;
-  strength_exercise_logs: Array<{ exercise_id: string; exercises: { muscle_group: string } | null; strength_sets: LoggedSet[] }>;
+  strength_exercise_logs: Array<{ exercise_id: string; has_pain: boolean; exercises: { name: string; muscle_group: string } | null; strength_sets: LoggedSet[] }>;
 };
 export type StrengthSession = { id: string; status: string; date: string; plannedId: string | null; logs: HistoryLog[] };
 
 export async function loadStrength(supabase: Client, since: string) {
   const { data } = await supabase.from("strength_sessions")
-    .select("id,status,started_at,planned_session_id,strength_exercise_logs(exercise_id,exercises(muscle_group),strength_sets(set_number,weight_kg,reps,completed))")
+    .select("id,status,started_at,planned_session_id,strength_exercise_logs(exercise_id,has_pain,exercises(name,muscle_group),strength_sets(set_number,weight_kg,reps,completed))")
+    .eq("strength_exercise_logs.strength_sets.is_warmup", false)
     .in("status", ["completed", "in_progress"]).gte("started_at", `${since}T00:00:00Z`).order("started_at", { ascending: false });
   return ((data ?? []) as unknown as StrengthRow[]).map((session): StrengthSession => {
     const date = dateInTimeZone(new Date(session.started_at));
     return {
       id: session.id, status: session.status, date, plannedId: session.planned_session_id,
-      logs: session.strength_exercise_logs.map((log) => ({ exercise_id: log.exercise_id, date, muscle: log.exercises?.muscle_group ?? "Sin clasificar", sets: log.strength_sets })),
+      logs: session.strength_exercise_logs.map((log) => ({ exercise_id: log.exercise_id, name: log.exercises?.name, pain: log.has_pain, date, muscle: log.exercises?.muscle_group ?? "Sin clasificar", sets: log.strength_sets })),
     };
   });
 }

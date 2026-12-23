@@ -166,6 +166,14 @@ export async function endFollow(followerId: string) {
   revalidatePath("/ajustes");
 }
 
+/** Training days are only visible while both people have this on. */
+export async function setActivitySharing(followerId: string, share: boolean) {
+  const { supabase } = await account();
+  const { error } = await supabase.rpc("set_activity_sharing", { target_follower_id: followerId, share });
+  if (error) throw new Error("No se pudo guardar el cambio.");
+  revalidatePath("/", "layout");
+}
+
 export async function setFollowCardio(include: boolean) {
   const { supabase, user } = await account();
   const { error } = await supabase.from("plan_follows").update({ include_cardio: include }).eq("follower_id", user.id);

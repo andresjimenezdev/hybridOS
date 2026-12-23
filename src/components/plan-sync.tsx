@@ -48,7 +48,7 @@ export function PlanSync() {
     let hiddenAt = Date.now();
     const onChange = () => {
       if (document.visibilityState === "hidden") hiddenAt = Date.now();
-      else if (Date.now() - hiddenAt > CHECK_INTERVAL_MS) { router.refresh(); void sync(); }
+      else if (navigator.onLine && Date.now() - hiddenAt > CHECK_INTERVAL_MS) { router.refresh(); void sync(); }
     };
     document.addEventListener("visibilitychange", onChange);
     return () => document.removeEventListener("visibilitychange", onChange);

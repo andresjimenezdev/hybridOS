@@ -26,6 +26,7 @@ export default async function StrengthSummaryPage({ params }: { params: Promise<
     .from("strength_sessions")
     .select("id,name,status,started_at,completed_at,duration_minutes,strength_exercise_logs(feeling,has_pain,exercises(name),strength_sets(weight_kg,reps,duration_seconds,completed))")
     .eq("id", sessionId)
+    .eq("strength_exercise_logs.strength_sets.is_warmup", false)
     .maybeSingle();
 
   if (!session) notFound();

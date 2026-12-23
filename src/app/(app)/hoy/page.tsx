@@ -6,7 +6,7 @@ import { PlanSync } from "@/components/plan-sync";
 import { SubmitButton } from "@/components/submit-button";
 import { addDays, dateInTimeZone, isoWeekStart, longSpanishDate } from "@/lib/date";
 import { createClient } from "@/lib/supabase/server";
-import { formatNumber, muscleTrend, progression, weeklySets, type Trend } from "@/lib/training";
+import { formatNumber, isPlateau, muscleTrend, progression, weeklySets, type Trend } from "@/lib/training";
 import { exercisesOf, kindLabels, loadStrength, loadWeek, resultSummary, rpeRange, sessionIcon, targetSummary, weekSessions, type StrengthSession, type WeekPlan } from "@/lib/week";
 import { DayTabs } from "./day-tabs";
 
@@ -47,14 +47,17 @@ function StrengthDetails({ session, strength, week, today }: { session: WeekPlan
       </ul>
       <ul className="mt-5 space-y-2">
         {exercises.map((item) => {
-          const increase = session.status === "completed" ? null : progression({
-            previous: logs.find((log) => log.exercise_id === item.exercise_id) ?? null, targetSets: item.target_sets,
+          const history = session.status === "completed" ? [] : logs.filter((log) => log.exercise_id === item.exercise_id && log.sets.some((set) => set.completed));
+          const increase = progression({
+            previous: history[0] ?? null, targetSets: item.target_sets,
             repsMax: item.target_reps_max, equipment: item.exercises?.equipment, today,
           });
           return (
             <li className="row-pill" key={item.id}>
               <span className="min-w-0">{item.exercises?.name ?? "Ejercicio"}</span>
-              {increase ? <span className="flex shrink-0 items-center gap-1.5 text-[var(--success)]"><Badge name="up" /><span className="sr-only">Sube </span>{formatNumber(increase)} kg</span> : null}
+              {increase ? <span className="flex shrink-0 items-center gap-1.5 text-[var(--success)]"><Badge name="up" /><span className="sr-only">Sube </span>{formatNumber(increase)} kg</span>
+                : history[0]?.pain ? <span className="shrink-0 text-sm text-[var(--warning)]">Molestias</span>
+                  : isPlateau(history, today) ? <span className="shrink-0 text-sm text-[var(--warning)]">Estancado</span> : null}
               <span className="ml-auto shrink-0 text-sm text-[var(--muted)]">{item.target_sets} series</span>
             </li>
           );

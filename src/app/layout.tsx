@@ -27,8 +27,8 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
-    <html lang="es">
-      <body>{children}<PwaRegister /></body>
+    <html lang="es" suppressHydrationWarning>
+      <body><PwaRegister />{children}</body>
     </html>
   );
 }

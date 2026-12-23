@@ -25,7 +25,7 @@ function average(values: number[]) {
 
 export async function exportBridgeTables(supabase: BridgeSupabase, userId: string) {
   const [strengthResult, cardioResult, healthResult, measurementResult, plannedResult] = await Promise.all([
-    supabase.from("strength_sessions").select("id,name,started_at,completed_at,planned_sessions(session_key),strength_exercise_logs(feeling,has_pain,notes,exercises(name,external_key),strength_sets(id,set_number,weight_kg,reps,duration_seconds,rir,completed))").eq("user_id", userId).eq("status", "completed").order("started_at"),
+    supabase.from("strength_sessions").select("id,name,started_at,completed_at,planned_sessions(session_key),strength_exercise_logs(feeling,has_pain,notes,exercises(name,external_key),strength_sets(id,set_number,weight_kg,reps,duration_seconds,rir,completed))").eq("strength_exercise_logs.strength_sets.is_warmup", false).eq("user_id", userId).eq("status", "completed").order("started_at"),
     supabase.from("cardio_sessions").select("id,kind,performed_at,duration_seconds,distance_km,average_pace_seconds,average_heart_rate,max_heart_rate,rpe,talk_test,feeling,notes,planned_sessions(session_key,title)").eq("user_id", userId).order("performed_at"),
     supabase.from("health_metrics").select("measured_on,updated_at,weight_kg,body_fat_percent,bmi,lean_body_mass_kg,resting_heart_rate,vo2_max,steps,active_calories,resting_calories,total_calories,sleep_minutes").eq("user_id", userId).order("measured_on").order("updated_at"),
     supabase.from("body_measurements").select("measured_on,waist_cm,chest_cm,arm_cm,thigh_cm,hip_cm").eq("user_id", userId).order("measured_on"),

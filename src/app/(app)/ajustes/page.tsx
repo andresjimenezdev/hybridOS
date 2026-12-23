@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { cancelInvite, createInvite, endFollow, reconcileLegacyStrength, retryGoogleSync, setFollowCardio } from "./actions";
+import { cancelInvite, createInvite, endFollow, reconcileLegacyStrength, retryGoogleSync, setActivitySharing, setFollowCardio } from "./actions";
 import { signOut } from "@/app/auth/actions";
+import { ExportData } from "@/components/export-data";
+import { RestAlerts } from "@/components/rest-alerts";
 import { Icon } from "@/components/icon";
 import { SectionHeading } from "@/components/section-heading";
 import { ShareInvite } from "@/components/share-invite";
@@ -10,7 +12,7 @@ import { ownsSheet, sheetOwnerId } from "@/lib/google/owner";
 import { createClient } from "@/lib/supabase/server";
 import { currentUserId } from "@/lib/supabase/user";
 
-type Follow = { follower_id: string; leader_id: string; leader_name: string; follower_name: string; include_cardio: boolean };
+type Follow = { follower_id: string; leader_id: string; leader_name: string; follower_name: string; include_cardio: boolean; leader_shares: boolean; follower_shares: boolean };
 type SyncLog = { id: string; direction: string; entity_type: string; status: string; attempted_at: string | null; completed_at: string | null; error_message: string | null };
 
 function time(value: string | null) {
@@ -26,7 +28,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       .order("created_at", { ascending: false }).limit(30),
     supabase.from("health_metrics").select("updated_at").eq("source", "apple_health")
       .order("updated_at", { ascending: false }).limit(1).maybeSingle(),
-    supabase.from("plan_follows").select("follower_id,leader_id,leader_name,follower_name,include_cardio").order("created_at"),
+    supabase.from("plan_follows").select("follower_id,leader_id,leader_name,follower_name,include_cardio,leader_shares,follower_shares").order("created_at"),
     supabase.from("plan_invites").select("token,leader_name,expires_at").gt("expires_at", new Date().toISOString()).maybeSingle(),
   ]);
   if (!userId) redirect("/login");
@@ -59,6 +61,17 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           )}
         </div>
       </section>
+      {follows.length ? <section aria-labelledby="activity-title" className="mt-8">
+        <h2 className="mb-3 text-[1.0625rem] font-medium" id="activity-title">Días de entreno</h2>
+        <div className="card divide-y divide-[var(--line)]">{follows.map((follow) => {
+          const leading = follow.leader_id === userId;
+          const name = leading ? follow.follower_name : follow.leader_name;
+          const [mine, theirs] = leading ? [follow.leader_shares, follow.follower_shares] : [follow.follower_shares, follow.leader_shares];
+          return <div className="p-5" key={follow.follower_id}><p className="font-medium">{name}</p><p className="mt-1 text-sm leading-6 text-[var(--muted)]">{mine && theirs ? "En Semana veis qué días ha entrenado cada uno, sin pesos ni resultados." : mine ? `Falta que ${name} lo active en sus Ajustes.` : theirs ? `${name} quiere compartir contigo qué días entrena. Actívalo para veros.` : "Podéis ver qué días entrena cada uno, sin pesos ni resultados. Tenéis que activarlo los dos."}</p><form action={setActivitySharing.bind(null, follow.follower_id, !mine)}><SubmitButton className="secondary-button mt-4 w-full" pendingLabel="Guardando…">{mine ? "Dejar de compartir mis días" : "Compartir mis días"}</SubmitButton></form></div>;
+        })}</div>
+      </section> : null}
+      <h2 className="mb-3 mt-8 text-[1.0625rem] font-medium">Entreno</h2>
+      <RestAlerts />
       {owner ? <>
       <h2 className="mb-3 mt-8 text-[1.0625rem] font-medium">Conexiones</h2>
       <section className="card divide-y divide-[var(--line)]"><div className="flex items-center justify-between p-5"><div><p className="font-medium">Supabase</p><p className="mt-1 text-sm text-[var(--muted)]">Fuente de verdad</p></div><span className="text-sm text-[var(--success)]">Guardado</span></div><div className="flex items-center justify-between p-5"><div><p className="font-medium">Apple Health</p><p className="mt-1 text-sm text-[var(--muted)]">Última recepción {time(appleHealth?.updated_at ?? null)}</p></div><span className={`text-sm ${appleHealth ? "text-[var(--success)]" : "text-[var(--muted)]"}`}>{appleHealth ? "Conectado" : "Sin datos"}</span></div><div className="flex items-center justify-between p-5"><div><p className="font-medium">Planificación</p><p className="mt-1 text-sm text-[var(--muted)]">Última comprobación {time(latestInbound?.completed_at ?? null)}</p></div><span className={`text-sm ${latestInbound?.status === "failed" ? "text-[var(--warning)]" : "text-[var(--success)]"}`}>{latestInbound?.status === "failed" ? "Revisar" : "Actualizada"}</span></div><div className="flex items-center justify-between p-5"><div><p className="font-medium">Resultados</p><p className="mt-1 text-sm text-[var(--muted)]">Última sincronización {time(latestOutbound?.completed_at ?? null)}</p></div><span className={`text-sm ${pending.length ? "text-[var(--warning)]" : "text-[var(--success)]"}`}>{pending.length ? `${pending.length} pendiente${pending.length === 1 ? "" : "s"}` : "Al día"}</span></div></section>
@@ -66,6 +79,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       <section className="card mt-5 p-5"><p className="font-medium">Histórico de fuerza del Sheet</p><p className="mt-2 text-sm leading-6 text-[var(--muted)]">Importa Full Body A/B, enlaza las sesiones con su planificación y actualiza AI_DATA y AI_WEEKLY. Puedes repetirlo sin duplicar registros.</p><form action={reconcileLegacyStrength}><button className="secondary-button mt-5" type="submit">Reconciliar Full Body A/B</button></form></section>
       {pending.length ? <section className="card mt-5 p-5"><p className="font-medium">Sincronización pendiente</p><p className="mt-2 text-sm leading-6 text-[var(--muted)]">Tus datos están guardados en Supabase. Google Sheets puede reintentarse sin perder información.</p><form action={retryGoogleSync}><button className="primary-button mt-5" type="submit">Reintentar</button></form></section> : null}
       </> : !sheetOwnerId() ? <p className="card mt-5 p-5 text-sm leading-6 text-[var(--warning)]">Google Sheets está en pausa: falta la variable HYBRIDOS_USER_ID en Vercel. Si la hoja es tuya, su valor es <span className="break-all">{userId}</span>.</p> : null}
+      <h2 className="mb-3 mt-8 text-[1.0625rem] font-medium">Tus datos</h2>
+      <ExportData />
       <form action={signOut}><button className="mt-6 min-h-12 w-full text-[var(--muted)]" type="submit">Cerrar sesión</button></form>
     </main>
   );

@@ -6,18 +6,14 @@ import { useRouter } from "next/navigation";
 import { cancelStrengthSession, finishStrengthSession } from "@/app/(app)/entrenar/actions";
 import { Badge, Icon } from "@/components/icon";
 import { MuscleFigure } from "@/components/muscle-figure";
-import { formatNumber, suggestedSet, weightStep } from "@/lib/training";
+import { keepPages } from "@/lib/offline";
+import { armRestAlert, cancelRestAlert } from "@/lib/rest-alert";
+import { formatNumber, recordSets, suggestedSet, usesBarbell, weightStep } from "@/lib/training";
 import { SaveQueue, type FlushResult, type SendResult } from "@/lib/save-queue";
-
-export type WorkoutSet = { id: string; set_number: number; weight_kg: number | null; reps: number | null; duration_seconds: number | null; rir: number | null; completed: boolean };
-export type WorkoutExercise = {
-  id: string; exercise_id: string; name: string; muscle: string; equipment: string | null; position: number; target_sets: number | null;
-  target_reps_min: number | null; target_reps_max: number | null; target_rir: number | null;
-  target_duration_min_seconds: number | null; target_duration_max_seconds: number | null;
-  target_rir_min: number | null; target_rir_max: number | null;
-  rest_seconds: number | null; feeling: number | null; has_pain: boolean; notes: string | null;
-  completed: boolean; sets: WorkoutSet[]; previous: Array<Omit<WorkoutSet, "id" | "rir">>; increase: number | null;
-};
+import { changeExercise, type ExerciseChange } from "./exercise-actions";
+import { ExercisePicker } from "./exercise-picker";
+import { PlateHint } from "./plate-hint";
+import { sortSets, type ExerciseOption, type WorkoutExercise, type WorkoutSet } from "./workout";
 
 type SavePayload = Record<string, string | number | boolean | null>;
 type SaveState = FlushResult["status"] | "saving";
@@ -44,6 +40,30 @@ async function sendSave(payload: SavePayload): Promise<SendResult> {
   } finally {
     clearTimeout(timeout);
   }
+}
+
+function setPayload(set: WorkoutSet, logId: string): SavePayload {
+  return {
+    entity: "set", id: set.id, weight_kg: set.weight_kg, reps: set.reps, duration_seconds: set.duration_seconds, rir: set.rir,
+    completed: set.completed, is_warmup: set.is_warmup, ...(set.added ? { exercise_log_id: logId, set_number: set.set_number } : {}),
+  };
+}
+
+/** What this phone last showed, for when the page itself comes from an older copy. */
+function readCopy(key: string) {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? "null") as { at: number; exercises: WorkoutExercise[] } | null;
+  } catch {
+    return null;
+  }
+}
+
+/** The exercise to open once the changed list arrives, which starts the screen again. */
+let exerciseToOpen: string | null = null;
+
+function firstExercise(exercises: WorkoutExercise[]) {
+  const chosen = exercises.findIndex((item) => item.id === exerciseToOpen);
+  return chosen >= 0 ? chosen : Math.max(0, exercises.findIndex((item) => !exerciseIsDone(item)));
 }
 
 const rirOptions = [0, 1, 2, 3, 4, 5];
@@ -95,12 +115,13 @@ function Stepper({ label, unit, value, step, decimal, onChange }: { label: strin
   );
 }
 
-export function WorkoutClient({ sessionId, sessionName, initialExercises, notice }: { sessionId: string; sessionName: string; initialExercises: WorkoutExercise[]; notice?: ReactNode }) {
+export function WorkoutClient({ sessionId, sessionName, initialExercises, options, renderedAt, notice }: { sessionId: string; sessionName: string; initialExercises: WorkoutExercise[]; options: ExerciseOption[]; renderedAt: number; notice?: ReactNode }) {
   const router = useRouter();
   const storageKey = `hybridos:strength:${sessionId}`;
+  const copyKey = `${storageKey}:copy`;
   const restStorageKey = `${storageKey}:rest-ends-at`;
   const [exercises, setExercises] = useState(initialExercises);
-  const [activeIndex, setActiveIndex] = useState(() => Math.max(0, initialExercises.findIndex((item) => !exerciseIsDone(item))));
+  const [activeIndex, setActiveIndex] = useState(() => firstExercise(initialExercises));
   const [saveState, setSaveState] = useState<SaveState>("saved");
   const [invalidKeys, setInvalidKeys] = useState<string[]>([]);
   const [finishError, setFinishError] = useState<string | null>(null);
@@ -109,6 +130,9 @@ export function WorkoutClient({ sessionId, sessionName, initialExercises, notice
   const [restTotal, setRestTotal] = useState(0);
   const [showCompletion, setShowCompletion] = useState(false);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
+  const [picker, setPicker] = useState<"swap" | "add" | null>(null);
+  const [pickerError, setPickerError] = useState<string | null>(null);
+  const [changing, startChanging] = useTransition();
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [restRemaining, setRestRemaining] = useState(0);
   const [restEndsAt, setRestEndsAt] = useState<number | null>(null);
@@ -117,6 +141,7 @@ export function WorkoutClient({ sessionId, sessionName, initialExercises, notice
   const finishRequested = useRef(false);
   const queue = useRef(new SaveQueue<SavePayload>(sendSave));
   const loadedExercises = useRef(initialExercises);
+  const changedAt = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const flush = useCallback(async (): Promise<FlushResult> => {
@@ -131,6 +156,7 @@ export function WorkoutClient({ sessionId, sessionName, initialExercises, notice
   }, [storageKey]);
 
   const scheduleSave = useCallback((key: string, payload: SavePayload) => {
+    changedAt.current = Date.now();
     queue.current.set(key, payload);
     setSaveState(navigator.onLine ? "saving" : "offline");
     if (timer.current) clearTimeout(timer.current);
@@ -138,37 +164,50 @@ export function WorkoutClient({ sessionId, sessionName, initialExercises, notice
   }, [flush]);
 
   useEffect(() => {
+    exerciseToOpen = null;
+    // Opening the app without signal needs both screens.
+    keepPages([`/entrenar/fuerza/${sessionId}`, "/hoy"]);
+  }, [sessionId]);
+
+  useEffect(() => {
+    const copy = readCopy(copyKey);
+    const base = copy && copy.at > renderedAt ? copy.exercises : loadedExercises.current;
     const draft = localStorage.getItem(storageKey);
+    let restored = base;
     if (draft) {
       try {
         // A draft only owns what the user typed; targets and history come from the server.
         const drafts = new Map((JSON.parse(draft) as WorkoutExercise[]).map((exercise) => [exercise.id, exercise]));
-        const parsed = loadedExercises.current.map((exercise) => {
-          const { feeling, has_pain, notes, completed, sets } = drafts.get(exercise.id) ?? exercise;
-          return { ...exercise, feeling, has_pain, notes, completed, sets };
+        restored = base.map((exercise) => {
+          const own = drafts.get(exercise.id);
+          if (own?.exercise_id !== exercise.exercise_id) return exercise;
+          return { ...exercise, feeling: own.feeling, has_pain: own.has_pain, notes: own.notes, completed: own.completed, sets: own.sets, removed: own.removed };
         });
-        parsed.forEach((exercise) => {
+        restored.filter((exercise) => drafts.has(exercise.id)).forEach((exercise) => {
           queue.current.set(`exercise:${exercise.id}`, { entity: "exercise", id: exercise.id, feeling: exercise.feeling, has_pain: exercise.has_pain, notes: exercise.notes, completed: exercise.completed });
-          exercise.sets.forEach((set) => queue.current.set(`set:${set.id}`, { entity: "set", id: set.id, weight_kg: set.weight_kg, reps: set.reps, duration_seconds: set.duration_seconds, rir: set.rir, completed: set.completed }));
+          exercise.sets.forEach((set) => queue.current.set(`set:${set.id}`, setPayload(set, exercise.id)));
+          exercise.removed?.forEach((id) => queue.current.set(`set:${id}`, { entity: "set", id, removed: true }));
         });
-        const frame = requestAnimationFrame(() => {
-          setExercises(parsed);
-          setActiveIndex(Math.max(0, parsed.findIndex((item) => !exerciseIsDone(item))));
-          void flush();
-        });
-        return () => cancelAnimationFrame(frame);
       } catch {
         localStorage.removeItem(storageKey);
       }
     }
-  }, [flush, storageKey]);
+    if (restored === loadedExercises.current) return;
+    const frame = requestAnimationFrame(() => {
+      setExercises(restored);
+      setActiveIndex(firstExercise(restored));
+      void flush();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [copyKey, flush, renderedAt, storageKey]);
 
   useEffect(() => {
+    if (exercises === loadedExercises.current) return;
+    if (changedAt.current) localStorage.setItem(copyKey, JSON.stringify({ at: changedAt.current, exercises }));
     // Only unsaved edits are a draft: storing what the server sent would later
     // overwrite newer data, or replace a draft that is still being restored.
-    if (exercises === loadedExercises.current || !queue.current.size) return;
-    localStorage.setItem(storageKey, JSON.stringify(exercises));
-  }, [exercises, storageKey]);
+    if (queue.current.size) localStorage.setItem(storageKey, JSON.stringify(exercises));
+  }, [copyKey, exercises, storageKey]);
 
   useEffect(() => {
     const handleOnline = () => { void flush(); };
@@ -200,6 +239,8 @@ export function WorkoutClient({ sessionId, sessionName, initialExercises, notice
     const synchronizeRest = () => {
       const remaining = Math.max(0, Math.ceil((restEndsAt - Date.now()) / 1000));
       setRestRemaining(remaining);
+      // Looking at the screen: the alert would only repeat it.
+      if (remaining <= 3 && document.visibilityState === "visible") cancelRestAlert();
       if (remaining === 0) {
         setRestEndsAt(null);
         localStorage.removeItem(restStorageKey);
@@ -240,10 +281,10 @@ export function WorkoutClient({ sessionId, sessionName, initialExercises, notice
     const updated = { ...existing, ...changes };
     setExercises((items) => items.map((exercise, index) => index !== activeIndex ? exercise : {
       ...exercise,
-      sets: exercise.sets.map((set) => set.id === setId ? updated : set),
+      sets: sortSets(exercise.sets.map((set) => set.id === setId ? updated : set)),
     }));
-    scheduleSave(`set:${setId}`, { entity: "set", id: updated.id, weight_kg: updated.weight_kg, reps: updated.reps, duration_seconds: updated.duration_seconds, rir: updated.rir, completed: updated.completed });
-    if (changes.completed === true && !existing.completed && current.rest_seconds) startRest(current.rest_seconds);
+    scheduleSave(`set:${setId}`, setPayload(updated, current.id));
+    if (changes.completed === true && !existing.completed && current.rest_seconds) startRest(updated.is_warmup ? Math.min(60, current.rest_seconds) : current.rest_seconds);
   }
 
   function startRest(seconds = current.rest_seconds ?? 0) {
@@ -253,6 +294,7 @@ export function WorkoutClient({ sessionId, sessionName, initialExercises, notice
     setRestRemaining(seconds);
     setRestTotal(seconds);
     localStorage.setItem(restStorageKey, String(endsAt));
+    armRestAlert(seconds);
   }
 
   function addRestTime(seconds: number) {
@@ -262,12 +304,50 @@ export function WorkoutClient({ sessionId, sessionName, initialExercises, notice
     setRestRemaining(Math.max(0, Math.ceil((endsAt - now) / 1000)));
     setRestTotal((total) => Math.max(total, Math.ceil((endsAt - now) / 1000)));
     localStorage.setItem(restStorageKey, String(endsAt));
+    armRestAlert((endsAt - now) / 1000);
   }
 
   function stopRest() {
     setRestEndsAt(null);
     setRestRemaining(0);
     localStorage.removeItem(restStorageKey);
+    cancelRestAlert();
+  }
+
+  function addSet(warmup: boolean) {
+    const added: WorkoutSet = {
+      id: crypto.randomUUID(), set_number: Math.max(0, ...current.sets.map((set) => set.set_number)) + 1, weight_kg: null, reps: null,
+      duration_seconds: null, rir: null, completed: false, is_warmup: warmup, added: true,
+    };
+    const reopened = current.completed;
+    setExercises((items) => items.map((item, index) => index === activeIndex ? { ...item, completed: false, sets: sortSets([...item.sets, added]) } : item));
+    scheduleSave(`set:${added.id}`, setPayload(added, current.id));
+    if (reopened) scheduleSave(`exercise:${current.id}`, { entity: "exercise", id: current.id, feeling: current.feeling, has_pain: current.has_pain, notes: current.notes, completed: false });
+    setSelectedSetId(null);
+  }
+
+  function removeSet(id: string) {
+    setExercises((items) => items.map((item, index) => index === activeIndex ? { ...item, sets: item.sets.filter((set) => set.id !== id), removed: [...(item.removed ?? []), id] } : item));
+    scheduleSave(`set:${id}`, { entity: "set", id, removed: true });
+    setSelectedSetId(null);
+  }
+
+  function change(request: ExerciseChange) {
+    setPickerError(null);
+    startChanging(async () => {
+      try {
+        // The server moves sets between exercises, so it needs the latest ones first.
+        const { status } = await flush();
+        if (status !== "saved") return setPickerError("Hay cambios sin guardar. Para cambiar ejercicios necesitas conexión.");
+        const result = await changeExercise(sessionId, request);
+        if ("error" in result) return setPickerError(result.error);
+        exerciseToOpen = result.logId;
+        localStorage.removeItem(copyKey);
+        setPicker(null);
+      } catch {
+        setPickerError("Para cambiar ejercicios necesitas conexión.");
+      }
+    });
   }
 
   function updateExercise(changes: Partial<WorkoutExercise>) {
@@ -277,18 +357,35 @@ export function WorkoutClient({ sessionId, sessionName, initialExercises, notice
   }
 
   const timed = current.target_duration_min_seconds !== null;
+  const working = current.sets.filter((set) => !set.is_warmup);
+  const warmups = current.sets.filter((set) => set.is_warmup);
+  const records = recordSets(working, current.record);
   const pendingSet = current.sets.find((set) => !set.completed);
   const activeSet = current.sets.find((set) => set.id === selectedSetId) ?? pendingSet;
   const nextIndex = [...exercises.keys()].map((offset) => (activeIndex + 1 + offset) % exercises.length).find((index) => index !== activeIndex && !exerciseIsDone(exercises[index]));
   const pendingSets = exercises.reduce((sum, exercise) => sum + exercise.sets.filter((set) => !set.completed).length, 0);
 
+  /** Half of the first working weight, then about seven tenths. */
+  function warmupShown(set: WorkoutSet) {
+    const position = warmups.indexOf(set);
+    const target = working[0]?.weight_kg ?? suggestedSet({ previous: current.previous, index: 0, increase: current.increase, repsMin: null }).weight;
+    const step = weightStep(current.equipment);
+    return {
+      ...set, weight_kg: set.weight_kg ?? (target ? Math.round((target * (position ? 0.7 : 0.5)) / step) * step : null),
+      reps: timed ? set.reps : set.reps ?? (position ? 5 : 8),
+      duration_seconds: timed ? set.duration_seconds ?? 20 : set.duration_seconds,
+    };
+  }
+
   /** What a set shows: its own values, or a proposal that is only stored once accepted. */
   function shown(set: WorkoutSet) {
     if (set.completed) return set;
-    const doneToday = current.sets.filter((item) => item.completed && item.set_number < set.set_number).at(-1);
+    if (set.is_warmup) return warmupShown(set);
+    const position = working.indexOf(set);
+    const doneToday = working.slice(0, position).filter((item) => item.completed).at(-1);
     const proposal = doneToday ? { weight: doneToday.weight_kg, reps: doneToday.reps }
-      : suggestedSet({ previous: current.previous, index: set.set_number - 1, increase: current.increase, repsMin: current.target_reps_min });
-    const previousSeconds = (current.previous[set.set_number - 1] ?? current.previous.at(-1))?.duration_seconds;
+      : suggestedSet({ previous: current.previous, index: position, increase: current.increase, repsMin: current.target_reps_min });
+    const previousSeconds = (current.previous[position] ?? current.previous.at(-1))?.duration_seconds;
     return {
       ...set, weight_kg: set.weight_kg ?? proposal.weight,
       reps: timed ? set.reps : set.reps ?? proposal.reps,
@@ -327,8 +424,7 @@ export function WorkoutClient({ sessionId, sessionName, initialExercises, notice
     startTransition(async () => {
       try {
         await finishStrengthSession(sessionId);
-        localStorage.removeItem(storageKey);
-        localStorage.removeItem(restStorageKey);
+        [storageKey, copyKey, restStorageKey].forEach((key) => localStorage.removeItem(key));
         setShowCompletion(true);
         await new Promise((resolve) => window.setTimeout(resolve, 1600));
         router.replace("/hoy");
@@ -345,8 +441,7 @@ export function WorkoutClient({ sessionId, sessionName, initialExercises, notice
     startCancelling(async () => {
       try {
         await cancelStrengthSession(sessionId);
-        localStorage.removeItem(storageKey);
-        localStorage.removeItem(restStorageKey);
+        [storageKey, copyKey, restStorageKey].forEach((key) => localStorage.removeItem(key));
         router.replace("/hoy");
         router.refresh();
       } catch {
@@ -360,6 +455,7 @@ export function WorkoutClient({ sessionId, sessionName, initialExercises, notice
   const rirChoices = values?.rir != null && !rirOptions.includes(values.rir) ? [...rirOptions, values.rir].sort((a, b) => a - b) : rirOptions;
   const setText = (set: WorkoutSet) => timed ? `${set.duration_seconds ?? "—"} s${set.weight_kg ? ` · ${formatNumber(set.weight_kg)} kg` : ""}` : `${set.weight_kg === null ? "" : `${formatNumber(set.weight_kg)} kg × `}${set.reps ?? "—"}${set.weight_kg === null ? " reps" : ""}`;
   const finishDisabled = finishing || saveState === "offline";
+  const setName = (set: WorkoutSet) => set.is_warmup ? "Calentamiento" : `Serie ${working.indexOf(set) + 1}`;
   const alerts = [invalidKeys.length ? invalidMessage(invalidKeys) : null, finishError, cancelError].filter((message) => message !== null);
 
   return (
@@ -376,12 +472,15 @@ export function WorkoutClient({ sessionId, sessionName, initialExercises, notice
                 return <li key={exercise.id}><button aria-current={active ? "step" : undefined} className={`row-pill w-full text-left ${active ? "border-white bg-white text-black" : ""}`} onClick={() => goTo(index)} type="button"><span className="min-w-0">{exercise.name}</span><span className={`ml-auto shrink-0 text-sm ${active ? "text-[#555]" : "text-[var(--muted)]"}`}>{exercise.sets.filter((set) => set.completed).length} de {exercise.sets.length}</span>{exerciseIsDone(exercise) ? <Badge name="check" size={24} /> : null}</button></li>;
               })}
             </ol>
-            <button className="primary-button mt-6 w-full" disabled={finishDisabled} onClick={() => void finish()} type="button">Terminar entreno</button>
+            <button className="mt-2 flex min-h-12 w-full items-center justify-center gap-2 text-[#c8c8c8]" onClick={() => { setShowList(false); setPickerError(null); setPicker("add"); }} type="button"><Icon name="plus" size={18} />Añadir ejercicio</button>
+            <button className="primary-button mt-4 w-full" disabled={finishDisabled} onClick={() => void finish()} type="button">Terminar entreno</button>
             {pendingSets ? <p className="mt-2 text-center text-sm text-[var(--muted)]">{pendingSets === 1 ? "Queda 1 serie" : `Quedan ${pendingSets} series`} sin completar</p> : null}
             <button className="mt-2 min-h-12 w-full text-[var(--danger)]" disabled={finishing || cancelling} onClick={() => { setShowList(false); setShowCancelConfirm(true); }} type="button">Cancelar entreno</button>
           </div>
         </div>
       ) : null}
+
+      {picker ? <ExercisePicker busy={changing} error={pickerError} hint={picker === "add" ? "Tres series al final del entreno." : current.sets.some((set) => set.completed) ? `Lo hecho en ${current.name} se queda guardado; el resto pasa al nuevo.` : `En lugar de ${current.name}, solo hoy.`} muscle={current.muscle} onClose={() => setPicker(null)} onPick={(exercise) => change(picker === "add" ? { type: "add", exercise } : { type: "swap", logId: current.id, exercise })} onRemove={picker === "swap" && exercises.length > 1 ? () => change({ type: "remove", logId: current.id }) : undefined} options={options} title={picker === "add" ? "Añadir ejercicio" : "Cambiar ejercicio"} used={exercises.map((exercise) => exercise.exercise_id)} /> : null}
 
       {showCancelConfirm ? <div aria-labelledby="cancel-workout-title" aria-modal="true" className="fixed inset-0 z-[70] grid place-items-end bg-black/60 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:place-items-center" role="dialog"><div className="card w-full max-w-md p-6"><h2 className="page-title" id="cancel-workout-title">¿Cancelar entreno?</h2><p className="mt-2 leading-6 text-[#b8b8b8]">Se descartarán las series de esta sesión. Si formaba parte de tu planificación, volverá a aparecer como pendiente.</p><div className="mt-6 grid gap-2"><button autoFocus className="primary-button" disabled={cancelling} onClick={() => setShowCancelConfirm(false)} type="button">Seguir entrenando</button><button className="secondary-button text-[var(--danger)]" disabled={cancelling} onClick={cancel} type="button">{cancelling ? "Cancelando…" : "Sí, cancelar sesión"}</button></div></div></div> : null}
 
@@ -401,23 +500,31 @@ export function WorkoutClient({ sessionId, sessionName, initialExercises, notice
 
       <div className="flex items-center gap-3.5"><div className="min-w-0 flex-1"><h1 className="page-title">{current.name}</h1><p className="mt-1.5 text-[0.9375rem] text-[var(--muted)]">{targetText(current)}</p></div><MuscleFigure muscle={current.muscle} size={76} /></div>
       <p className="mt-3 flex items-center justify-between gap-3 text-[0.9375rem] text-[#c8c8c8]"><span>{current.previous.length ? `Última vez ${previousText(current.previous)}` : "Primera vez que lo registras"}</span>{current.increase ? <span className="flex shrink-0 items-center gap-1.5 text-[var(--success)]"><Badge name="up" /><span className="sr-only">Hoy sube </span>{formatNumber(current.increase)} kg</span> : null}</p>
+      {current.advice ? <p className="mt-2 text-[0.9375rem] leading-6 text-[var(--warning)]">{current.advice}</p> : null}
 
       <ol className="mt-4 space-y-2">
         {current.sets.map((set) => set.id === activeSet?.id && values ? (
           <li className="rounded-[1.75rem] bg-[var(--surface)] p-4" key={set.id}>
-            <p className="mb-3 text-center text-[0.9375rem] text-[#b8b8b8]">Serie {set.set_number} de {current.sets.length}</p>
+            <p className="mb-3 text-center text-[0.9375rem] text-[#b8b8b8]">{set.is_warmup ? "Calentamiento" : `${setName(set)} de ${working.length}`}</p>
             <div className="space-y-3">
               <Stepper decimal key={`${set.id}-weight`} label="Peso" onChange={(weight_kg) => updateSet(set.id, { weight_kg })} step={weightStep(current.equipment)} unit="kg" value={values.weight_kg} />
+              {usesBarbell(current.equipment) && values.weight_kg ? <PlateHint weight={values.weight_kg} /> : null}
               {timed ? <Stepper key={`${set.id}-seconds`} label="Segundos" onChange={(duration_seconds) => updateSet(set.id, { duration_seconds })} step={5} unit="s" value={values.duration_seconds} />
                 : <Stepper key={`${set.id}-reps`} label="Repeticiones" onChange={(reps) => updateSet(set.id, { reps })} step={1} unit="reps" value={values.reps} />}
-              <div aria-label="Repeticiones en reserva" className="flex items-center gap-1.5" role="group"><span className="mr-auto text-[0.9375rem] text-[#b8b8b8]">RIR</span>{rirChoices.map((value) => <button aria-label={`RIR ${formatNumber(value)}`} aria-pressed={values.rir === value} className={`h-11 min-w-0 flex-1 rounded-[0.9375rem] sm:max-w-14 ${values.rir === value ? "bg-white text-black" : "bg-[var(--raised)]"}`} key={value} onClick={() => updateSet(set.id, { rir: value })} type="button">{formatNumber(value)}</button>)}</div>
+              {set.is_warmup ? null : <div aria-label="Repeticiones en reserva" className="flex items-center gap-1.5" role="group"><span className="mr-auto text-[0.9375rem] text-[#b8b8b8]">RIR</span>{rirChoices.map((value) => <button aria-label={`RIR ${formatNumber(value)}`} aria-pressed={values.rir === value} className={`h-11 min-w-0 flex-1 rounded-[0.9375rem] sm:max-w-14 ${values.rir === value ? "bg-white text-black" : "bg-[var(--raised)]"}`} key={value} onClick={() => updateSet(set.id, { rir: value })} type="button">{formatNumber(value)}</button>)}</div>}
             </div>
-            {set.completed ? <button className="mt-2 min-h-11 w-full text-[0.9375rem] text-[#c8c8c8]" onClick={() => updateSet(set.id, { completed: false })} type="button">Marcar como no hecha</button> : null}
+            {set.completed ? <button className="mt-2 min-h-11 w-full text-[0.9375rem] text-[#c8c8c8]" onClick={() => updateSet(set.id, { completed: false })} type="button">Marcar como no hecha</button>
+              : <div className="mt-2 flex justify-center gap-6 text-[0.9375rem] text-[#c8c8c8]"><button aria-pressed={set.is_warmup} className="min-h-11" onClick={() => updateSet(set.id, { is_warmup: !set.is_warmup })} type="button">{set.is_warmup ? "Contar como serie" : "Es calentamiento"}</button>{current.sets.length > 1 ? <button className="min-h-11" onClick={() => removeSet(set.id)} type="button">Quitar serie</button> : null}</div>}
           </li>
         ) : (
-          <li key={set.id}><button aria-label={`Editar serie ${set.set_number}: ${setText(shown(set))}${set.completed ? ", hecha" : ""}`} className={`row-pill w-full gap-3.5 ${set.completed ? "completed-set-row" : "text-[var(--muted)]"}`} onClick={() => setSelectedSetId(set.id)} type="button"><span className="text-[var(--muted)]">{set.set_number}</span><span>{setText(shown(set))}</span><span className="ml-auto text-sm text-[var(--muted)]">{shown(set).rir === null ? "" : `RIR ${formatNumber(shown(set).rir)}`}</span>{set.completed ? <span className="completed-set-check flex"><Badge name="check" size={24} /></span> : null}</button></li>
+          <li key={set.id}><button aria-label={`Editar ${setName(set).toLowerCase()}: ${setText(shown(set))}${set.completed ? ", hecha" : ""}${records.has(set.id) ? ", récord" : ""}`} className={`row-pill w-full gap-3.5 ${set.completed ? "completed-set-row" : "text-[var(--muted)]"}`} onClick={() => setSelectedSetId(set.id)} type="button"><span className="text-[var(--muted)]">{set.is_warmup ? <Icon name="up" size={16} /> : working.indexOf(set) + 1}</span><span>{setText(shown(set))}</span>{records.has(set.id) ? <span className="flex items-center gap-1 text-sm text-[var(--warning)]"><Icon name="trophy" size={16} />Récord</span> : null}<span className="ml-auto text-sm text-[var(--muted)]">{set.is_warmup ? "Calent." : shown(set).rir === null ? "" : `RIR ${formatNumber(shown(set).rir)}`}</span>{set.completed ? <span className="completed-set-check flex"><Badge name="check" size={24} /></span> : null}</button></li>
         ))}
       </ol>
+      <div className="mt-3 grid grid-cols-3 gap-2 text-[0.9375rem]">
+        <button className="min-h-11 rounded-[0.9375rem] bg-[var(--surface)]" onClick={() => addSet(false)} type="button">+ Serie</button>
+        <button className="min-h-11 rounded-[0.9375rem] bg-[var(--surface)]" onClick={() => addSet(true)} type="button">+ Calentar</button>
+        <button className="min-h-11 rounded-[0.9375rem] bg-[var(--surface)]" onClick={() => { setPickerError(null); setPicker("swap"); }} type="button">Cambiar</button>
+      </div>
 
       <details className="mt-5" key={current.id} open={current.has_pain || undefined}>
         <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between text-[var(--muted)] [&::-webkit-details-marker]:hidden"><span>Sensaciones y notas</span><Icon name="chevronDown" size={20} /></summary>
