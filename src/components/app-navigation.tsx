@@ -32,7 +32,7 @@ export function AppNavigation({ hasActiveSession }: { hasActiveSession: boolean 
                 event.preventDefault();
                 setPendingHref(item.href);
                 startTransition(() => router.push(item.href));
-              }} prefetch>
+              }} prefetch={pathname === item.href ? false : true}>
               <Icon name={item.icon} />
               <span className="sr-only">{item.label}{item.href === "/hoy" && hasActiveSession ? " (sesión en curso)" : ""}</span>
               {item.href === "/hoy" && hasActiveSession ? <span aria-hidden="true" className="absolute right-1.5 top-1.5 h-2.5 w-2.5 rounded-full border-2 border-[#2a2a2a] bg-[var(--success)]" /> : null}

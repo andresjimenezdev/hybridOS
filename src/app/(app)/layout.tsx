@@ -2,16 +2,16 @@ import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { AppNavigation } from "@/components/app-navigation";
 import { createClient } from "@/lib/supabase/server";
+import { currentUserId } from "@/lib/supabase/user";
 
 export default async function AuthenticatedLayout({ children }: Readonly<{ children: ReactNode }>) {
   const supabase = await createClient();
-  const { data } = await supabase.auth.getClaims();
-  if (!data?.claims?.sub) redirect("/login");
-  const { data: activeSession } = await supabase.from("strength_sessions")
-    .select("id")
-    .eq("status", "in_progress")
-    .limit(1)
-    .maybeSingle();
+  // Without a session row level security returns nothing, so both can run at once.
+  const [userId, { data: activeSession }] = await Promise.all([
+    currentUserId(supabase),
+    supabase.from("strength_sessions").select("id").eq("status", "in_progress").limit(1).maybeSingle(),
+  ]);
+  if (!userId) redirect("/login");
 
   return (
     <div className="min-h-dvh">

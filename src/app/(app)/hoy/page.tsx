@@ -8,7 +8,7 @@ import { addDays, dateInTimeZone, isoWeekStart, longSpanishDate } from "@/lib/da
 import { createClient } from "@/lib/supabase/server";
 import { formatNumber, muscleTrend, progression, weeklySets, type Trend } from "@/lib/training";
 import { exercisesOf, kindLabels, loadStrength, loadWeek, resultSummary, rpeRange, sessionIcon, targetSummary, weekSessions, type StrengthSession, type WeekPlan } from "@/lib/week";
-import { DayStrip } from "./day-strip";
+import { DayTabs } from "./day-tabs";
 
 const trendLabels = { up: "Subiendo", flat: "Se mantiene", down: "Bajando" } as const;
 const trendIcons = { up: "up", flat: "minus", down: "down" } as const;
@@ -82,30 +82,15 @@ function SessionAction({ session, hasActive }: { session: WeekPlan; hasActive: b
   );
 }
 
-export default async function TodayPage({ searchParams }: { searchParams: Promise<{ day?: string }> }) {
-  const { day } = await searchParams;
-  const today = dateInTimeZone(new Date());
-  const selected = /^\d{4}-\d{2}-\d{2}$/.test(day ?? "") && !Number.isNaN(Date.parse(day!)) ? day! : today;
-  const weekStart = isoWeekStart(selected);
-  const since = addDays(today, -56);
-  const supabase = await createClient();
-  const [plans, strength, { data: active }] = await Promise.all([
-    loadWeek(supabase, weekStart),
-    loadStrength(supabase, weekStart < since ? weekStart : since),
-    supabase.from("strength_sessions").select("id,name").eq("status", "in_progress").maybeSingle(),
-  ]);
-  const sessions = plans.filter((session) => session.scheduled_date === selected);
+function DayView({ date, today, plans, strength, active }: { date: string; today: string; plans: WeekPlan[]; strength: StrengthSession[]; active: { id: string; name: string } | null }) {
+  const weekStart = isoWeekStart(date);
+  const sessions = plans.filter((session) => session.scheduled_date === date);
   const week = weekSessions(plans, strength, weekStart);
-  const days = [...new Set([selected, ...Array.from({ length: 7 }, (_, index) => addDays(today, index))])].sort().map((date) => ({ date, label: dayLabel(date, today) }));
   // The first session still to do owns the floating button; any other shows its own.
   const main = active ? null : sessions.find((session) => SessionAction({ session, hasActive: false }));
 
   return (
-    <main className="pb-24">
-      <div className="flex items-center gap-2">
-        <DayStrip days={days} selected={selected} />
-        <Link aria-label="Ver la semana" className="icon-button" href={`/entrenar?week=${weekStart}`}><Icon name="chevronDown" size={20} /></Link>
-      </div>
+    <>
       {sessions.length ? null : (
         <>
           <p className="mt-1 flex items-center text-[0.9375rem] text-[var(--muted)]">Sin sesiones<PlanSync /></p>
@@ -138,6 +123,31 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
       })}
       {active ? <div className="bottom-action"><Link className="primary-button" href={`/entrenar/fuerza/${active.id}`}>Continuar {active.name}</Link></div>
         : main ? <div className="bottom-action"><SessionAction hasActive={false} session={main} /></div> : null}
-    </main>
+    </>
   );
+}
+
+export default async function TodayPage({ searchParams }: { searchParams: Promise<{ day?: string }> }) {
+  const { day } = await searchParams;
+  const today = dateInTimeZone(new Date());
+  const requested = /^\d{4}-\d{2}-\d{2}$/.test(day ?? "") && !Number.isNaN(Date.parse(day!)) ? day! : today;
+  const currentWeek = isoWeekStart(today);
+  const requestedWeek = isoWeekStart(requested);
+  // The strip covers the next seven days, which can reach into next week.
+  const elsewhere = requested < currentWeek || requested >= addDays(currentWeek, 14);
+  const since = addDays(today, -56);
+  const supabase = await createClient();
+  const [upcoming, other, strength, { data: active }] = await Promise.all([
+    loadWeek(supabase, currentWeek, 2),
+    elsewhere ? loadWeek(supabase, requestedWeek) : [],
+    loadStrength(supabase, requestedWeek < since ? requestedWeek : since),
+    supabase.from("strength_sessions").select("id,name").eq("status", "in_progress").maybeSingle(),
+  ]);
+  const plans = [...upcoming, ...other];
+  const days = [...new Set([requested, ...Array.from({ length: 7 }, (_, index) => addDays(today, index))])].sort().map((date) => ({
+    date, label: dayLabel(date, today), weekStart: isoWeekStart(date),
+    content: <DayView active={active} date={date} plans={plans} strength={strength} today={today} />,
+  }));
+
+  return <main className="pb-24"><DayTabs days={days} today={today} /></main>;
 }

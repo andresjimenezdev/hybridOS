@@ -26,10 +26,10 @@ const exerciseFields = "id,exercise_id,position,target_sets,target_reps_min,targ
 
 export const kindLabels: Record<string, string> = { strength: "Fuerza", mobility: "Movilidad", rest: "Descanso", ...cardioKindLabels };
 
-export async function loadWeek(supabase: Client, weekStart: string) {
+export async function loadWeek(supabase: Client, weekStart: string, weeks = 1) {
   const { data, error } = await supabase.from("planned_sessions")
     .select(`id,title,kind,scheduled_date,status,workout_template_id,target_duration_minutes,target_distance_km,target_pace_min_seconds,target_pace_max_seconds,target_rpe_min,target_rpe_max,target_talk_test,notes,import_status,review_message,planned_session_exercises(${exerciseFields}),workout_templates(estimated_duration_minutes,workout_template_exercises(${exerciseFields})),strength_sessions(id,status,duration_minutes),cardio_sessions(distance_km,duration_seconds)`)
-    .gte("scheduled_date", weekStart).lt("scheduled_date", addDays(weekStart, 7)).neq("status", "cancelled")
+    .gte("scheduled_date", weekStart).lt("scheduled_date", addDays(weekStart, 7 * weeks)).neq("status", "cancelled")
     .order("scheduled_date").order("scheduled_time", { ascending: true }).order("created_at");
   if (error) throw new Error("No se pudo cargar la semana.");
   return (data ?? []) as unknown as WeekPlan[];
@@ -63,7 +63,7 @@ export async function loadStrength(supabase: Client, since: string) {
 export function weekSessions(plans: WeekPlan[], strength: StrengthSession[], weekStart: string): WeekSession[] {
   const weekEnd = addDays(weekStart, 7);
   const setsDone = (session: StrengthSession) => session.logs.map((log) => ({ muscle: log.muscle, sets: log.sets.filter((set) => set.completed).length }));
-  const planned = plans.filter((plan) => plan.kind === "strength");
+  const planned = plans.filter((plan) => plan.kind === "strength" && plan.scheduled_date >= weekStart && plan.scheduled_date < weekEnd);
   const ids = new Set(planned.map((plan) => plan.id));
   return [
     ...planned.map((plan) => ({
