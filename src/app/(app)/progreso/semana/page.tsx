@@ -48,7 +48,7 @@ export default async function WeekReportPage({ searchParams }: { searchParams: P
 
   return (
     <main>
-      <SectionHeading eyebrow={`${weekStart === currentWeek ? "Esta semana · " : weekStart === addDays(currentWeek, -7) ? "Semana pasada · " : ""}${label}`} title="Resumen"
+      <SectionHeading eyebrow={label} title="Tu semana"
         action={<nav aria-label="Cambiar semana" className="flex gap-2"><Link aria-label="Semana anterior" className="icon-button" href={`/progreso/semana?week=${addDays(weekStart, -7)}`}><Icon name="chevronLeft" size={20} /></Link>{weekStart < currentWeek ? <Link aria-label="Semana siguiente" className="icon-button" href={`/progreso/semana?week=${addDays(weekStart, 7)}`}><Icon name="chevronRight" size={20} /></Link> : null}<Link aria-label="Volver a Progreso" className="icon-button" href="/progreso"><Icon name="close" size={20} /></Link></nav>} />
       <dl className="grid grid-cols-2 gap-2.5">{metrics.map(([name, value, unit]) => <div className="card p-4" key={name}><dt className="text-[0.9375rem] text-[#b8b8b8]">{name}</dt><dd className="mt-1 text-[1.75rem] font-medium leading-8">{value}{unit ? <span className="ml-1 text-[0.9375rem] font-normal text-[#b8b8b8]">{unit}</span> : null}</dd></div>)}</dl>
       {report.volumeChange !== null ? <p className="mt-3 text-sm text-[#c0c0c0]">{report.volumeChange === 0 ? "Mismo volumen que la semana anterior" : `${Math.abs(report.volumeChange)} % ${report.volumeChange > 0 ? "más" : "menos"} volumen que la semana anterior`}</p> : null}

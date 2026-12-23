@@ -116,7 +116,7 @@ export default async function ProgressPage({ searchParams }: { searchParams: Pro
     <main>
       <SectionHeading eyebrow={rangeLabel.days ? `Últim${range === "4w" ? "as" : "os"} ${rangeLabel.label}` : "Todo el histórico"} title="Progreso" />
       <nav aria-label="Periodo" className="grid grid-cols-4 gap-1.5">{progressRanges.map((item) => <Link aria-current={range === item.value ? "true" : undefined} className={`grid h-11 place-items-center rounded-[0.9375rem] text-[0.9375rem] ${range === item.value ? "bg-white text-black" : "bg-[var(--surface)] text-[#c8c8c8]"}`} href={`/progreso?range=${item.value}`} key={item.value} scroll={false}>{item.label.replace("semanas", "sem")}</Link>)}</nav>
-      <div className="mt-2.5 grid grid-cols-2 gap-2.5"><Link className="secondary-button" href="/progreso/semana">Resumen semanal</Link><Link className="secondary-button" href="/progreso/records">Récords</Link></div>
+      <div className="mt-2.5 grid grid-cols-2 gap-2.5"><Link className="secondary-button" href="/progreso/semana">Tu semana</Link><Link className="secondary-button" href="/progreso/records">Récords</Link></div>
 
       <div className="mt-4"><WeekCard footer={`${strength.length} sesiones de fuerza en el periodo`} summary={volume} title="Volumen" unit="kg" /></div>
 
