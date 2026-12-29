@@ -68,10 +68,10 @@ Rows sharing `session_key` form one session. Strength exercises occupy separate 
 ### Exercise resolution
 
 1. Exact `exercise_key` match.
-2. Unique normalized `exercise_name` match (case, accents and punctuation ignored).
-3. If no reliable unique match exists, the session is stored as `needs_review`.
+2. Normalized `exercise_name` match (case, accents and punctuation ignored).
+3. Otherwise the exercise is created in the library from `exercise_name` and `exercise_key`.
 
-AI_PLAN import never silently creates an unknown exercise. The user must resolve it in the exercise library.
+Muscle group and equipment of a created exercise are a guess from its name; the user can correct them in the exercise library. The `message` in `AI_PLAN_STATUS` lists the exercises created. Reuse existing keys to avoid near-duplicates.
 
 ### Updates and conflicts
 
@@ -95,7 +95,6 @@ One row per `session_key`, plus one row per discarded `AI_PLAN` row. Problems ar
 | `result` | Meaning | What the planner should do |
 | --- | --- | --- |
 | `rejected` | Row or session not imported: missing/invalid required fields, wrong headers or unsupported `session_type` | Fix the row as described in `message` and bump `updated_at` |
-| `needs_review` | Stored, but one or more exercises did not resolve to an existing `exercise_key` or unique name | Use an existing `exercise_key`/name, or ask the user to create or assign the exercise |
 | `update_pending` | The session is in progress; the change waits for the user to accept or reject it | Nothing; do not rewrite it again |
 | `imported` | Created or updated from this version | Nothing |
 | `unchanged` | `updated_at` is not newer than the imported version | Bump `updated_at` if the session was meant to change |
@@ -159,7 +158,7 @@ Cancelled and skipped sessions are excluded from adherence denominators. Complet
 ## Errors
 
 - Invalid required plan fields: row reported in `AI_PLAN_STATUS` and in the inbound sync log.
-- Unknown exercise: `needs_review`, without exercise creation.
+- Unknown exercise: created in the library; the session is imported complete.
 - Active-session change: `update_available`, never silently applied.
 - Google unavailable: Supabase remains operational; outbound sync stays pending/failed until retry.
 - Supabase unavailable: the UI must not claim persistence; active strength drafts remain in local storage.

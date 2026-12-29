@@ -15,8 +15,8 @@ describe("exercise resolution", () => {
   it("allows a unique normalized name fallback", () => {
     expect(resolveExerciseReference({ exerciseKey: "", exerciseName: "PRESS BANCA" }, exercises)?.id).toBe("1");
   });
-  it("requires review for ambiguous or unknown names", () => {
-    expect(resolveExerciseReference({ exerciseKey: "", exerciseName: "remo sentado" }, exercises)).toBeNull();
+  it("treats names that differ in accents as one, and does not guess unknown ones", () => {
+    expect(resolveExerciseReference({ exerciseKey: "", exerciseName: "remo sentado" }, exercises)?.id).toBe("2");
     expect(resolveExerciseReference({ exerciseKey: "", exerciseName: "Ejercicio nuevo" }, exercises)).toBeNull();
   });
 });

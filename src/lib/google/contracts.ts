@@ -120,8 +120,9 @@ export function resolveExerciseReference(row: { exerciseKey: string; exerciseNam
     if (byKey) return byKey;
   }
   const normalizedName = normalizeExternalKey(row.exerciseName);
-  const matches = exercises.filter((exercise) => normalizeExternalKey(exercise.name) === normalizedName);
-  return matches.length === 1 ? matches[0] : null;
+  const matches = normalizedName ? exercises.filter((exercise) => normalizeExternalKey(exercise.name) === normalizedName) : [];
+  // Names that differ only in accents or capitals are the same exercise.
+  return matches.find((exercise) => exercise.name === row.exerciseName) ?? matches[0] ?? null;
 }
 
 export function rowsToRecords(rows: unknown[][]) {

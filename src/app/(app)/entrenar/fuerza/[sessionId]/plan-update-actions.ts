@@ -2,7 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { normalizeExternalKey, type PlanRow } from "@/lib/google/contracts";
+import type { PlanRow } from "@/lib/google/contracts";
+import { resolveOrCreateExercises } from "@/lib/google/exercise-library";
 import { createClient } from "@/lib/supabase/server";
 
 async function context(sessionId: string) {
@@ -33,13 +34,9 @@ export async function acceptPlanUpdate(sessionId: string) {
     supabase.from("strength_exercise_logs").select("id,exercise_id,completed,strength_sets(id,set_number,completed,is_warmup)")
       .eq("strength_session_id", sessionId).eq("user_id", user.id),
   ]);
-  const exercises = exerciseData ?? [];
   const logs = logData ?? [];
-  const unresolved: string[] = [];
-  for (const [index, row] of rows.filter((item) => item.exerciseName || item.exerciseKey).entries()) {
-    const exercise = exercises.find((item) => row.exerciseKey && item.external_key === row.exerciseKey)
-      ?? exercises.find((item) => normalizeExternalKey(item.name) === normalizeExternalKey(row.exerciseName));
-    if (!exercise) { unresolved.push(row.exerciseKey || row.exerciseName); continue; }
+  const { resolved } = await resolveOrCreateExercises(supabase, user.id, rows.filter((item) => item.exerciseName || item.exerciseKey), exerciseData ?? []);
+  for (const [index, { row, exercise }] of resolved.entries()) {
     const targetSets = row.setsTarget ?? 1;
     const values = {
       target_sets: targetSets, target_reps_min: row.repsTarget.min,
@@ -72,9 +69,7 @@ export async function acceptPlanUpdate(sessionId: string) {
     }
   }
   await supabase.from("planned_sessions").update({
-    import_status: unresolved.length ? "needs_review" : "ready",
-    review_message: unresolved.length ? `Revisar ejercicios: ${unresolved.join(", ")}` : null,
-    pending_plan_update: unresolved.length ? rows : null,
+    import_status: "ready", review_message: null, pending_plan_update: null,
   }).eq("id", plannedId).eq("user_id", user.id);
   revalidatePath(`/entrenar/fuerza/${sessionId}`);
 }

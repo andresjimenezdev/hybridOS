@@ -8,7 +8,6 @@ import type { SheetValue } from "./sheets";
 export type PlanStatusResult =
   | "imported"        // created or updated from this version of the plan
   | "unchanged"       // same updated_at as the stored version; nothing to do
-  | "needs_review"    // stored, but exercises could not be resolved; the user must act
   | "update_pending"  // session is in progress; the user must accept or reject the change
   | "locked"          // session already completed; history is immutable
   | "rejected"        // row or session not imported (invalid fields or unsupported type)
@@ -44,7 +43,7 @@ export function parseErrorStatus(error: PlanParseError): PlanStatusEntry {
 }
 
 const resultOrder: Record<PlanStatusResult, number> = {
-  error: 0, rejected: 1, needs_review: 2, update_pending: 3, imported: 4, locked: 5, unchanged: 6,
+  error: 0, rejected: 1, update_pending: 2, imported: 3, locked: 4, unchanged: 5,
 };
 
 /** Builds the full AI_PLAN_STATUS table: problems first, then by date and session_key. */

@@ -25,14 +25,14 @@ No marcar una prueba como superada sin ejecutarla contra Supabase y Google reale
 - [ ] Importar igual `AI_PLAN` diez veces: una sesión/plantilla, cero duplicados.
 - [ ] Resolver ejercicio por `exercise_key`.
 - [ ] Resolver por nombre normalizado único y asignar clave.
-- [ ] Desconocido/ambiguo: `needs_review`, sin duplicado.
+- [ ] Desconocido: se crea una sola vez en la biblioteca y la sesión llega completa.
 - [ ] Cambio `planned`: actualización directa.
 - [ ] Cambio `in_progress`: aviso; aceptar y rechazar.
 - [ ] Aceptar no modifica series completadas.
 - [ ] Cambio `completed`: histórico inmutable.
 - [ ] Error Google: Supabase persiste, `sync_log` falla y Ajustes reintenta.
 - [ ] Verificar cabeceras/contenido de tres pestañas salientes.
-- [ ] `AI_PLAN_STATUS`: se crea si falta; fila inválida → `rejected` con número de fila; ejercicio desconocido → `needs_review`; completada → `locked`.
+- [ ] `AI_PLAN_STATUS`: se crea si falta; fila inválida → `rejected` con número de fila; ejercicio desconocido → `imported` y se nombra en `message`; completada → `locked`.
 - [ ] Ejecutar migración legado dos veces y comparar conteos/IDs.
 
 ## Cardio, salud y progreso
