@@ -26,12 +26,13 @@ export function PlanSync() {
       };
       const response = await fetch("/api/google/sync-plan", { method: "POST" }).finally(() => { void importRuns(); });
       if (!response.ok && response.status !== 207) throw new Error("sync unavailable");
-      const result = await response.json() as { updated?: number; needsReview?: number; updatesAvailable?: number; rejected?: number };
+      const result = await response.json() as { updated?: number; needsReview?: number; updatesAvailable?: number; rejected?: number; errors?: string[] };
       sessionStorage.setItem("hybridos:last-plan-check", String(Date.now()));
       if ((result.updated ?? 0) > 0) setMessage("Plan actualizado");
       else if (manual) setMessage("Plan al día");
       if ((result.needsReview ?? 0) > 0 || (result.updatesAvailable ?? 0) > 0) setMessage("Plan actualizado · revisión necesaria");
       else if ((result.rejected ?? 0) > 0) setMessage("Filas del plan rechazadas · ver AI_PLAN_STATUS");
+      else if (result.errors?.length) setMessage("Parte del plan no se ha guardado · ver AI_PLAN_STATUS");
       // Rendering everything again is only worth it when something changed.
       if (manual || [result.updated, result.needsReview, result.updatesAvailable].some((count) => (count ?? 0) > 0)) router.refresh();
     } catch {
