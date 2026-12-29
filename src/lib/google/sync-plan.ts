@@ -1,4 +1,5 @@
-import { groupPlanRows, normalizeExternalKey, parsePlanRows, planUpdateDecision, resolveExerciseReference, type PlanRow } from "./contracts";
+import { groupPlanRows, normalizeExternalKey, parsePlanRows, planUpdateDecision, type PlanRow } from "./contracts";
+import { resolveOrCreateExercises } from "./exercise-library";
 import { buildPlanStatusRows, parseErrorStatus, sessionStatusBase, type PlanStatusEntry, type PlanStatusResult } from "./plan-status";
 import { ensureSheetTabs, readSheet, replaceSheetTables } from "./sheets";
 import { addDays, isoWeekStart } from "@/lib/date";
@@ -121,7 +122,7 @@ async function reconcileLegacyResult(supabase: Supabase, userId: string, planned
 export const PLAN_STATUS_SHEET = "AI_PLAN_STATUS";
 
 type SessionOutcome = {
-  state: "updated" | "unchanged" | "review" | "update_available" | "rejected";
+  state: "updated" | "unchanged" | "update_available" | "rejected";
   result: PlanStatusResult;
   hybridosStatus: string | null;
   message: string;
@@ -174,27 +175,21 @@ async function upsertImportedSession(supabase: Supabase, userId: string, rows: P
 
   const requestedStatus = ["cancelled", "skipped"].includes(head.status) ? head.status : "planned";
   let templateId: string | null = null;
-  let reviewMessage: string | null = null;
   let resolved: Array<{ row: PlanRow; exercise: Exercise }> = [];
+  let created: string[] = [];
   if (kind === "strength") {
     const exerciseRows = rows.filter((row) => row.exerciseName || row.exerciseKey)
       .sort((a, b) => (a.exerciseOrder ?? 999) - (b.exerciseOrder ?? 999));
-    const candidates = exerciseRows.map((row) => ({ row, exercise: resolveExerciseReference(row, exercises) }));
-    const unresolved = candidates.filter((item) => !item.exercise);
-    if (unresolved.length) {
-      reviewMessage = `Revisar ejercicios: ${unresolved.map((item) => item.row.exerciseKey || item.row.exerciseName || `fila ${item.row.sheetRow ?? "?"}`).join(", ")}`;
-    } else {
-      resolved = candidates as Array<{ row: PlanRow; exercise: Exercise }>;
-      for (const item of resolved) {
-        if (item.row.exerciseKey && !item.exercise.external_key) {
-          const { error } = await supabase.from("exercises").update({ external_key: item.row.exerciseKey, external_source: "google_ai_plan" })
-            .eq("id", item.exercise.id).eq("user_id", userId);
-          if (error) throw databaseError("Could not assign exercise_key", error);
-          item.exercise.external_key = item.row.exerciseKey;
-        }
+    ({ resolved, created } = await resolveOrCreateExercises(supabase, userId, exerciseRows, exercises));
+    for (const item of resolved) {
+      if (item.row.exerciseKey && !item.exercise.external_key) {
+        const { error } = await supabase.from("exercises").update({ external_key: item.row.exerciseKey, external_source: "google_ai_plan" })
+          .eq("id", item.exercise.id).eq("user_id", userId);
+        if (error) throw databaseError("Could not assign exercise_key", error);
+        item.exercise.external_key = item.row.exerciseKey;
       }
-      templateId = await findOrCreateTemplate(supabase, userId, head);
     }
+    templateId = await findOrCreateTemplate(supabase, userId, head);
   }
 
   const weeklyPlanId = await ensureWeeklyPlan(supabase, userId, head.date, head.weekStart);
@@ -207,7 +202,7 @@ async function upsertImportedSession(supabase: Supabase, userId: string, rows: P
     target_rpe_max: head.rpeTarget.max, target_talk_test: head.talkTestTarget || null,
     notes: head.notes || null, external_plan_id: head.planId || null, session_key: head.sessionKey,
     source: "google_ai_plan", source_updated_at: sourceUpdatedAt,
-    import_status: reviewMessage ? "needs_review" : "ready", review_message: reviewMessage,
+    import_status: "ready", review_message: null,
     pending_plan_update: null,
   };
   let plannedId: string;
@@ -224,13 +219,7 @@ async function upsertImportedSession(supabase: Supabase, userId: string, rows: P
     await replaceStrengthPrescription(supabase, userId, plannedId, templateId, resolved);
   }
   if (requestedStatus === "planned") await reconcileLegacyResult(supabase, userId, plannedId, head, kind);
-  if (reviewMessage) {
-    return {
-      state: "review", result: "needs_review", hybridosStatus: requestedStatus,
-      message: `${reviewMessage}. No coinciden con ningún exercise_key ni con un único nombre de la biblioteca; no se crean ejercicios automáticamente. Corrige exercise_key/exercise_name o pide al usuario que cree o asigne el ejercicio.`,
-    };
-  }
-  return { state: "updated", result: "imported", hybridosStatus: requestedStatus, message: "Importada correctamente." };
+  return { state: "updated", result: "imported", hybridosStatus: requestedStatus, message: created.length ? `Importada. Ejercicios nuevos añadidos a la biblioteca: ${created.join(", ")}.` : "Importada correctamente." };
 }
 
 async function publishPlanStatus(entries: PlanStatusEntry[]) {
@@ -242,7 +231,7 @@ export async function syncPlanFromGoogle(supabase: Supabase, userId: string, pub
   const raw = await readSheet("'AI_PLAN'!A1:V500");
   const parsed = parsePlanRows(raw);
   const statusEntries: PlanStatusEntry[] = parsed.rowErrors.map(parseErrorStatus);
-  const summary = { updated: 0, unchanged: 0, needsReview: 0, updatesAvailable: 0, rejected: parsed.rowErrors.length, errors: [...parsed.errors] };
+  const summary = { updated: 0, unchanged: 0, updatesAvailable: 0, rejected: parsed.rowErrors.length, errors: [...parsed.errors] };
 
   if (!(parsed.errors.length && parsed.rows.length === 0)) {
     const { error: bootstrapError } = await supabase.rpc("bootstrap_strength_defaults");
@@ -257,7 +246,6 @@ export async function syncPlanFromGoogle(supabase: Supabase, userId: string, pub
         const result = await upsertImportedSession(supabase, userId, rows, exercises);
         if (result.state === "updated") summary.updated += 1;
         if (result.state === "unchanged") summary.unchanged += 1;
-        if (result.state === "review") summary.needsReview += 1;
         if (result.state === "update_available") summary.updatesAvailable += 1;
         if (result.state === "rejected") summary.rejected += 1;
         statusEntries.push({ ...base, result: result.result, hybridosStatus: result.hybridosStatus, message: result.message });

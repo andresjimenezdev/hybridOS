@@ -35,11 +35,11 @@ describe("AI_PLAN_STATUS table", () => {
   it("uses canonical headers and lists problems before successes", () => {
     const rows = buildPlanStatusRows([
       entry({ sessionKey: "ok", result: "imported" }),
-      entry({ sessionKey: "bad", result: "needs_review", sheetRows: [5, 3] }),
+      entry({ sessionKey: "bad", result: "update_pending", sheetRows: [5, 3] }),
       entry({ sessionKey: "", date: "", result: "rejected", hybridosStatus: null }),
     ], "2026-11-29T10:00:00.000Z");
     expect(rows[0]).toEqual(AI_PLAN_STATUS_HEADERS.slice());
-    expect(rows.slice(1).map((item) => item[5])).toEqual(["rejected", "needs_review", "imported"]);
+    expect(rows.slice(1).map((item) => item[5])).toEqual(["rejected", "update_pending", "imported"]);
     expect(rows[2]?.[4]).toBe("5,3");
     expect(rows[1]?.[6]).toBe("");
   });
